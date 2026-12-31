@@ -2,11 +2,18 @@ import AppKit
 import XCTest
 
 final class ArtistsUITests: XCTestCase {
+    @MainActor private lazy var app = XCUIApplication()
+
+    @MainActor
+    override func setUp() async throws {
+        continueAfterFailure = false
+        app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        try useEnglishKeyboard()
+    }
+
     @MainActor
     func testFilterUsingKeyboardOnly() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
         let window = app.windows.firstMatch
         XCTAssertTrue(window.staticTexts["No artists yet"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
@@ -19,10 +26,6 @@ final class ArtistsUITests: XCTestCase {
 
     @MainActor
     func testLaunchFilterAndClear() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
-
         let window = app.windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 5))
         let empty = window.staticTexts["No artists yet"]
@@ -57,9 +60,6 @@ final class ArtistsUITests: XCTestCase {
 
     @MainActor
     func testClearingScrolledFilterRestoresPromptAndKeepsFocus() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
         let window = app.windows.firstMatch
         let field = window.textFields["Filter artists"]
         let clear = window.buttons["Clear filter"]
