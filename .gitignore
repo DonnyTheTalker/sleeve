@@ -1,3 +1,12 @@
+# Xcode and local build artifacts
+.DS_Store
+xcuserdata/
+*.xcuserstate
+*.xcresult/
+DerivedData/
+.build/
+/build/
+
 # Local product planning
 /DESIGN.md
 /IDEAS.md
