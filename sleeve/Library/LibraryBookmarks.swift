@@ -12,6 +12,7 @@ struct LibraryBookmarks: Sendable {
         case cannotSave
         case nestedLibrary
         case invalidMusicFolder
+        case inTrash
     }
 
     let file: URL
@@ -36,6 +37,8 @@ struct LibraryBookmarks: Sendable {
         return { url.stopAccessingSecurityScopedResource() }
     }
 
+    var trash = LibraryTrash()
+
     func load() async throws -> Selection? {
         do {
             return try PropertyListDecoder().decode(Selection.self, from: Data(contentsOf: file))
@@ -49,6 +52,7 @@ struct LibraryBookmarks: Sendable {
               let endAccess = beginAccess(resolved.url) else { return nil }
         defer { endAccess() }
 
+        guard !isInTrash(resolved.url) else { return nil }
         let opened: LibraryPackage.Descriptor
         do {
             opened = try await LibraryPackage.open(at: resolved.url)
@@ -66,13 +70,26 @@ struct LibraryBookmarks: Sendable {
         let endAccess = beginAccess(url)
         defer { endAccess?() }
 
-        let target = creating ? try destination(in: url) : url
-        if creating { try await LibraryPackage.create(at: target) }
+        let target: URL
+        if creating {
+            target = try destination(in: url)
+            try await LibraryPackage.create(at: target)
+        } else {
+            guard !isInTrash(url) else { throw Failure.inTrash }
+            target = url
+        }
         let opened = try await LibraryPackage.open(at: target)
         if let expectedID, opened.id != expectedID { throw Failure.differentLibrary }
         try Task.checkCancellation()
         try save(opened)
         return opened
+    }
+
+    private func isInTrash(_ url: URL, actual: URL? = nil) -> Bool {
+        guard url.isFileURL, (url.host() ?? "").isEmpty else { return false }
+        if trash.contains(url) { return true }
+        let physical = actual ?? url.resolvingSymlinksInPath()
+        return physical.path != url.path && trash.contains(physical)
     }
 
     private func destination(in parent: URL) throws -> URL {
@@ -88,6 +105,7 @@ struct LibraryBookmarks: Sendable {
               let end = buffer.firstIndex(of: 0),
               let path = String(validating: buffer[..<end], as: UTF8.self) else { throw CocoaError(.fileReadUnknown) }
         let actual = URL(filePath: path, directoryHint: .isDirectory)
+        guard !isInTrash(parent, actual: actual) else { throw Failure.inTrash }
         let components = parent.pathComponents + actual.pathComponents
         guard !components.contains(where: { $0.lowercased().hasSuffix(".library") }) else {
             throw Failure.nestedLibrary

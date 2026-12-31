@@ -167,6 +167,8 @@ final class LibraryStartup {
             "Choose a folder outside an existing library."
         case LibraryBookmarks.Failure.invalidMusicFolder:
             "The sleeve folder in Music must be a regular folder, not a link."
+        case LibraryBookmarks.Failure.inTrash:
+            "Move the item out of the Trash or choose another location."
         case LibraryPackage.OpenError.unsupportedVersion:
             "This library needs a compatible version of sleeve."
         case LibraryPackage.OpenError.damagedDatabase:
