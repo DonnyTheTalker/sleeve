@@ -1,30 +1,31 @@
 import AppKit
-import Carbon.HIToolbox
 import XCTest
 
 final class ArtistsUITests: XCTestCase {
+    @MainActor private lazy var app = XCUIApplication()
+
     @MainActor
-    func testFilterUsingKeyboardOnly() throws {
+    override func setUp() async throws {
         continueAfterFailure = false
-        let app = XCUIApplication()
         app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        try useEnglishKeyboard()
+    }
+
+    @MainActor
+    func testFilterUsingKeyboardOnly() {
         let window = app.windows.firstMatch
         XCTAssertTrue(window.staticTexts["No artists yet"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
 
         app.typeKey(.tab, modifierFlags: [])
-        let letter = try filterText(english: "a", russian: "я")
-        app.typeKey(letter, modifierFlags: [])
+        app.typeKey("a", modifierFlags: [])
         XCTAssertTrue(window.staticTexts["No matching artists"].waitForExistence(timeout: 3))
-        XCTAssertEqual(window.textFields["Filter artists"].value as? String, letter)
+        XCTAssertEqual(window.textFields["Filter artists"].value as? String, "a")
     }
 
     @MainActor
-    func testLaunchFilterAndClear() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
-
+    func testLaunchFilterAndClear() {
         let window = app.windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 5))
         let empty = window.staticTexts["No artists yet"]
@@ -43,10 +44,9 @@ final class ArtistsUITests: XCTestCase {
 
         field.click()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
-        let query = try filterText(english: "echo", russian: "нота")
-        typeKeys(query, in: app)
+        typeKeys("echo", in: app)
         XCTAssertTrue(noMatches.waitForExistence(timeout: 3))
-        XCTAssertEqual(field.value as? String, query)
+        XCTAssertEqual(field.value as? String, "echo")
         XCTAssertFalse(empty.exists)
         XCTAssertTrue(count.exists)
         XCTAssertTrue(clear.isHittable)
@@ -60,9 +60,6 @@ final class ArtistsUITests: XCTestCase {
 
     @MainActor
     func testClearingScrolledFilterRestoresPromptAndKeepsFocus() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
         let window = app.windows.firstMatch
         let field = window.textFields["Filter artists"]
         let clear = window.buttons["Clear filter"]
@@ -74,8 +71,12 @@ final class ArtistsUITests: XCTestCase {
         let contrast = baseline.reduce(0, +)
         XCTAssertGreaterThan(contrast, baseline.count * 3, "The focused prompt must be visible")
 
+        let longFilter = String(repeating: "w", count: 24)
+        let font = NSFont.preferredFont(forTextStyle: .body)
+        let textWidth = (longFilter as NSString).size(withAttributes: [.font: font]).width
+        XCTAssertGreaterThan(textWidth, field.frame.width, "The query must overflow the field")
+
         func checkClear(_ method: String, action: () -> Void) throws -> Int {
-            let longFilter = try overflowingFilter(for: field)
             typeKeys(longFilter, in: app)
             XCTAssertTrue(window.staticTexts["No matching artists"].waitForExistence(timeout: 3))
             XCTAssertEqual(field.value as? String, longFilter)
@@ -94,44 +95,12 @@ final class ArtistsUITests: XCTestCase {
 
         let escapeDifference = try checkClear("Escape") { field.typeKey(.escape, modifierFlags: []) }
         let buttonDifference = try checkClear("clear button") { clear.click() }
-        let letter = try filterText(english: "a", russian: "я")
-        app.typeKey(letter, modifierFlags: [])
-        XCTAssertEqual(field.value as? String, letter)
+        app.typeKey("a", modifierFlags: [])
+        XCTAssertEqual(field.value as? String, "a")
         XCTAssertLessThan(
             max(escapeDifference, buttonDifference), contrast / 4,
             "Prompt changed after Escape (\(escapeDifference)) or clear button (\(buttonDifference))"
         )
-    }
-
-    @MainActor
-    private func filterText(english: String, russian: String) throws -> String {
-        let source = try XCTUnwrap(
-            TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(), "No active keyboard input source"
-        )
-        return try withExtendedLifetime(source) {
-            let property = try XCTUnwrap(
-                TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages), "Missing input languages"
-            )
-            // TIS lends a language array owned by the source, with its intended language first.
-            let languages = Unmanaged<AnyObject>.fromOpaque(property).takeUnretainedValue() as? [String]
-            let primary = try XCTUnwrap(languages?.first, "Missing keyboard input source language")
-            let language = Locale.Language(identifier: primary).languageCode
-            let texts: [Locale.LanguageCode: String] = [.english: english, .russian: russian]
-            return try XCTUnwrap(
-                language.flatMap { texts[$0] },
-                "Expected an English or Russian keyboard input source, got '\(primary)'"
-            )
-        }
-    }
-
-    @MainActor
-    private func overflowingFilter(for field: XCUIElement) throws -> String {
-        let letter = try filterText(english: "w", russian: "ш")
-        let longFilter = String(repeating: letter, count: 24)
-        let font = NSFont.preferredFont(forTextStyle: .body)
-        let textWidth = (longFilter as NSString).size(withAttributes: [.font: font]).width
-        XCTAssertGreaterThan(textWidth, field.frame.width, "The query must overflow the field")
-        return longFilter
     }
 
     @MainActor
