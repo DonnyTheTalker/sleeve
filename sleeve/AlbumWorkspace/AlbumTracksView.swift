@@ -6,7 +6,7 @@ struct AlbumTracksView: View {
     let compact: Bool
 
     private enum RowID: Hashable {
-        case empty(Grade?)
+        case header(Grade?)
         case track(AlbumRating.Position)
     }
 
@@ -15,23 +15,19 @@ struct AlbumTracksView: View {
     var body: some View {
         VStack(spacing: 0) {
             heading
-            Divider()
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(model.sections, id: \.grade) { section in
-                        if section.tracks.isEmpty {
-                            row(in: section, track: nil)
-                                .id(RowID.empty(section.grade))
-                        } else {
-                            ForEach(section.tracks, id: \.slot) { track in
-                                row(in: section, track: track)
-                                    .id(RowID.track(track.slot))
-                            }
+                        header(section.grade)
+                            .id(RowID.header(section.grade))
+                        ForEach(section.tracks, id: \.slot) { track in
+                            row(track)
+                                .id(RowID.track(track.slot))
                         }
                     }
                 }
                 .scrollTargetLayout()
-                .padding(.bottom, 20)
+                .padding(.bottom, 14)
             }
             .scrollPosition($position, anchor: .top)
             .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
@@ -64,33 +60,37 @@ struct AlbumTracksView: View {
         .padding(.bottom, compact ? 12 : 18)
     }
 
-    private func row(in section: AlbumTrackSection, track: StoredAlbum.Track?) -> some View {
-        let first = section.tracks.first?.slot == track?.slot
-        let last = section.tracks.last?.slot == track?.slot
-        // Keep the same vertical rhythm across breakpoints so earlier tiers don't move the reading position.
-        let size: CGFloat = 32
-        let gap: CGFloat = compact ? 16 : 23
-        return HStack(alignment: .top, spacing: gap) {
-            if first {
-                GradeChip(grade: section.grade, size: size)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityHint(section.grade == nil ? "Unrated tracks" : "Track grade")
-            }
-            if let track {
-                Text(track.recording.title)
-                    .font(.system(size: 15, weight: .medium))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, minHeight: size, alignment: .leading)
-                    .padding(.leading, first ? 0 : size + gap)
-                    .padding(.trailing, 12)
-            }
+    private func header(_ grade: Grade?) -> some View {
+        Text(grade?.rawValue ?? "?")
+            .font(.system(size: 20, weight: .bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .background(bandColor(grade))
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityHint(grade == nil ? "Unrated tracks" : "Track grade")
+    }
+
+    private func bandColor(_ grade: Grade?) -> Color {
+        switch grade {
+        case .tierS: Color(red: 0.82, green: 0.23, blue: 0.14)
+        case .tierA: Color(red: 0.74, green: 0.35, blue: 0.03)
+        case .tierB: Color(red: 0.13, green: 0.52, blue: 0.30)
+        case .tierC: Color(red: 0.13, green: 0.45, blue: 0.75)
+        case .tierD: Color(red: 0.34, green: 0.36, blue: 0.56)
+        case nil: Color(red: 0.42, green: 0.42, blue: 0.44)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, first ? 12 : 8)
-        .padding(.bottom, last ? 12 : 0)
-        .overlay(alignment: .bottom) {
-            if last { Divider() }
-        }
+    }
+
+    private func row(_ track: StoredAlbum.Track) -> some View {
+        Text(track.recording.title)
+            .font(.system(size: 15, weight: .medium))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white.opacity(0.04))
+            .overlay(alignment: .bottom) { Divider() }
     }
 }
 

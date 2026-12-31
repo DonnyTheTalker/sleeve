@@ -24,7 +24,7 @@
         }
 
         @MainActor
-        func testAlbumGradeIsIndependentOfTracksAndOtherAlbums() {
+        func testAlbumGradeIsIndependentOfTracksAndOtherAlbums() throws {
             XCTAssertTrue(window.staticTexts["Tidal Print"].exists)
             XCTAssertTrue(window.staticTexts["2016"].exists)
             XCTAssertTrue(window.staticTexts["0/5 rated"].exists)
@@ -34,6 +34,8 @@
             }
             XCTAssertEqual(rows, grades + titles)
             checkGrade("?", named: "Initial")
+            try checkHeaderBands()
+            checkNavigation()
 
             func revisit(expecting value: String) {
                 selectLongAlbum()
@@ -51,32 +53,93 @@
         }
 
         @MainActor
+        func testAlbumRowsAndMinimumSizeMenuSwitchBothWays() {
+            let original = window.frame.size
+            selectLongAlbum()
+            XCTAssertTrue(window.buttons["album.select.1"].isSelected)
+            checkNavigation()
+            resize(to: CGSize(width: 900, height: 600))
+            window.buttons["album.select.0"].click()
+            XCTAssertTrue(window.staticTexts["0/5 rated"].waitForExistence(timeout: 3))
+            XCTAssertTrue(window.buttons["album.select.0"].isSelected)
+            checkNavigation()
+            grade("A").click()
+            XCTAssertTrue(grade("A").wait(for: \.isSelected, toEqual: true, timeout: 3))
+
+            resize(to: CGSize(width: 360, height: 480))
+            XCTAssertLessThan(window.frame.height, 540)
+            checkNavigation()
+            let menu = window.descendants(matching: .any)["Albums"]
+            XCTAssertTrue(menu.isHittable)
+            menu.click()
+            app.menuItems["Where the Last Ferries Disappear Beyond the Breakwater"].click()
+            XCTAssertTrue(window.staticTexts["5/24 rated"].waitForExistence(timeout: 3))
+            checkGrade("B", named: "Menu - switched to B")
+            menu.click()
+            app.menuItems["Tidal Print"].click()
+            XCTAssertTrue(window.staticTexts["0/5 rated"].waitForExistence(timeout: 3))
+            checkGrade("A", named: "Menu - returned to A")
+            resize(to: original)
+        }
+
+        @MainActor
+        func testSwitchingAlbumsClearsTheGradeFocusRing() throws {
+            let initial = checkGrade("?", named: "Focus - initial")
+            XCTAssertEqual(try focusedGrades(in: initial), [])
+            grade("A").click()
+            let clicked = checkGrade("A", named: "Focus - clicked A")
+            XCTAssertEqual(try focusedGrades(in: clicked), ["A"])
+            selectLongAlbum()
+            let switched = checkGrade("B", named: "Focus - switched to B")
+            let carried = try focusedGrades(in: switched)
+            window.buttons["album.select.0"].click()
+            XCTAssertTrue(window.staticTexts["0/5 rated"].waitForExistence(timeout: 3))
+            let returned = checkGrade("A", named: "Focus - returned to A")
+            XCTAssertEqual(carried, [], "Focus carried to the second album")
+            XCTAssertEqual(try focusedGrades(in: returned), [], "Focus carried back to the first album")
+        }
+
+        @MainActor
+        private func checkNavigation() {
+            XCTAssertFalse(window.buttons["Previous album"].exists)
+            XCTAssertFalse(window.buttons["Next album"].exists)
+            XCTAssertFalse(window.staticTexts["01 / 02"].exists)
+            XCTAssertFalse(window.staticTexts["02 / 02"].exists)
+        }
+
+        @MainActor
         func testAccessibleDeskControls() throws {
             let name = "Album workspace"
             let workspace = window.children(matching: .group).children(matching: .group)[name]
             XCTAssertTrue(workspace.exists)
             let controls = grades.map { "album.grade.\($0)" }
-                + ["album.select.0", "album.select.1", "Previous album", "Next album"]
+                + ["album.select.0", "album.select.1"]
             for control in controls {
                 XCTAssertFalse(workspace.buttons[control].label.isEmpty, control)
             }
 
             try app.performAccessibilityAudit(for: [.action, .sufficientElementDescription]) { issue in
-                // macOS also flags the disabled hosting group on the unmodified library chooser.
                 guard issue.auditType == .sufficientElementDescription, let host = issue.element,
-                      host.elementType == .group, !host.isEnabled, host.frame == self.window.frame,
-                      host.identifier.isEmpty, host.label.isEmpty, host.title.isEmpty,
+                      host.identifier.isEmpty, host.label.isEmpty, host.title.isEmpty else { return false }
+                // A headless Mac can expose an empty system Touch Bar. Never suppress its controls.
+                if host.elementType == .touchBar {
+                    return self.app.children(matching: .touchBar).count == 1
+                        && self.app.descendants(matching: .touchBar).count == 1
+                        && host.children(matching: .any).count == 0
+                }
+                // macOS also flags the disabled hosting group on the unmodified library chooser.
+                guard host.elementType == .group, !host.isEnabled, host.frame == self.window.frame,
                       host.children(matching: .any).count == 1 else { return false }
                 return host.children(matching: .group)[name].exists
             }
         }
 
         @MainActor
-        func testSpaceActivatesTheFocusedGradeAndRelaunchResetsTheDemo() {
+        func testSpaceActivatesTheFocusedGradeAndRelaunchResetsTheDemo() throws {
             grade("A").click()
             checkGrade("A", named: "Before Tab")
             app.typeKey(.tab, modifierFlags: [])
-            attach("Keyboard focus")
+            XCTAssertEqual(try focusedGrades(in: attach("Keyboard focus")), ["B"])
             app.typeKey(.space, modifierFlags: [])
             checkGrade("B", named: "After Space")
 
@@ -90,14 +153,18 @@
         @MainActor
         func testReadingPositionSurvivesLayoutChanges() throws {
             let area = try XCTUnwrap(NSScreen.main).visibleFrame
-            try XCTSkipUnless(area.width >= 1080, "The sidebar breakpoint needs a 1080-point work area")
-            if window.frame.width < 1080 {
+            let wide = area.width >= 1080
+            if wide, window.frame.width < 1080 {
                 resize(to: CGSize(width: min(area.width, 1120), height: window.frame.height))
+            } else if !wide {
+                resize(to: CGSize(width: 900, height: window.frame.height))
             }
             selectLongAlbum()
             let original = window.frame.size
-            XCTAssertGreaterThanOrEqual(original.width, 1080)
-            XCTAssertLessThan(window.buttons["album.select.0"].frame.maxX, grade("S").frame.minX)
+            if wide {
+                XCTAssertGreaterThanOrEqual(original.width, 1080)
+                XCTAssertLessThan(window.buttons["album.select.0"].frame.maxX, grade("S").frame.minX)
+            }
             // Keep the compact viewport short enough not to reach the end of the list.
             let height = min(768, original.height)
             let song = tracks.staticTexts["Night Mooring"]
@@ -105,11 +172,12 @@
             func offset() -> CGFloat { song.frame.midY - tracks.frame.minY }
             tracks.scroll(byDeltaX: 0, deltaY: 1.5 * row - offset())
             let start = offset()
-            attach("Reading - wide")
+            attach(wide ? "Reading - wide" : "Reading - compact")
             XCTAssertEqual(start, 1.5 * row, accuracy: row)
 
             var offsets: [CGFloat] = []
-            for width in [900, 390, 900, original.width] {
+            let widths: [CGFloat] = wide ? [900, 390, 900, original.width] : [390, original.width]
+            for width in widths {
                 resize(to: CGSize(width: width, height: width == original.width ? original.height : height))
                 attach("Reading - \(offsets.count + 1) - \(Int(width))")
                 offsets.append(offset())
@@ -132,12 +200,18 @@
             selectLongAlbum()
             XCTAssertTrue(window.staticTexts["Where the Last Ferries Disappear Beyond the Breakwater"].exists)
             XCTAssertEqual(tracks.staticTexts.matching(identifier: "North Signal").count, 2)
+            let first = tracks.staticTexts.matching(identifier: "North Signal").firstMatch
+            XCTAssertLessThan(tracks.staticTexts["S"].frame.maxY, first.frame.minY)
             checkGrade("B", named: "Long album")
+            checkNavigation()
             resize(to: CGSize(width: 900, height: 600))
+            checkNavigation()
             attach("Compact")
             resize(to: CGSize(width: 390, height: 600))
+            checkNavigation()
             checkGrade("B", named: "Narrow")
             resize(to: CGSize(width: 360, height: 480))
+            checkNavigation()
             XCTAssertGreaterThanOrEqual(window.frame.height, 480)
             XCTAssertLessThan(window.frame.height, 540)
             XCTAssertTrue(grades.allSatisfy { grade($0).isHittable })
@@ -171,10 +245,11 @@
         }
 
         @MainActor
-        private func checkGrade(_ expected: String, named name: String) {
+        @discardableResult
+        private func checkGrade(_ expected: String, named name: String) -> XCUIScreenshot {
             XCTAssertTrue(grade(expected).wait(for: \.isSelected, toEqual: true, timeout: 3))
             XCTAssertEqual(grades.filter { grade($0).isSelected }, [expected])
-            attach(name)
+            return attach(name)
         }
 
         @MainActor
@@ -189,11 +264,61 @@
         }
 
         @MainActor
-        private func attach(_ name: String) {
-            let attachment = XCTAttachment(screenshot: window.screenshot(), quality: .original)
+        @discardableResult
+        private func attach(_ name: String) -> XCUIScreenshot {
+            let screenshot = window.screenshot()
+            let attachment = XCTAttachment(screenshot: screenshot, quality: .original)
             attachment.name = "Desk - \(name)"
             attachment.lifetime = .keepAlways
             add(attachment)
+            return screenshot
+        }
+    }
+
+    @MainActor
+    private extension AlbumWorkspaceUITests {
+        func focusedGrades(in screenshot: XCUIScreenshot) throws -> [String] {
+            // macOS XCTest has no hasFocus. Look for white along the top edge, clear of the letter.
+            let bounds = window.frame
+            let pixels = try XCTUnwrap(NSBitmapImageRep(data: screenshot.pngRepresentation))
+            let scale = CGFloat(pixels.pixelsWide) / bounds.width
+            let radius = Int(5 * scale)
+            return try grades.filter { name in
+                let frame = grade(name).frame
+                let center = Int((frame.midX - bounds.minX) * scale)
+                let top = Int((frame.minY - bounds.minY) * scale)
+                for line in (top - radius) ... (top + radius) {
+                    let color = try XCTUnwrap(pixels.colorAt(x: center, y: line)?.usingColorSpace(.sRGB))
+                    // The selected "?" has a light gray fill, not a white outline.
+                    if min(color.redComponent, color.greenComponent, color.blueComponent) > 0.94 { return true }
+                }
+                return false
+            }
+        }
+
+        func checkHeaderBands() throws {
+            let pane = tracks.frame
+            let pixels = try XCTUnwrap(NSBitmapImageRep(data: tracks.screenshot().pngRepresentation))
+            let scale = CGFloat(pixels.pixelsHigh) / pane.height
+            var colors = Set<NSColor>()
+            for name in grades {
+                // Sample above the letter and clear of the scrollbar.
+                let line = tracks.staticTexts[name].frame.midY - pane.minY - 12
+                let samples = try [0.03, 0.5, 0.95].map { fraction in
+                    let column = Int(Double(pixels.pixelsWide) * fraction)
+                    return try XCTUnwrap(pixels.colorAt(x: column, y: Int(line * scale))?.usingColorSpace(.sRGB))
+                }
+                let center = samples[1]
+                XCTAssertGreaterThan(center.brightnessComponent, 0.3, "Missing \(name) band")
+                for edge in [samples[0], samples[2]] {
+                    XCTAssertEqual(edge.redComponent, center.redComponent, accuracy: 0.05, name)
+                    XCTAssertEqual(edge.greenComponent, center.greenComponent, accuracy: 0.05, name)
+                    XCTAssertEqual(edge.blueComponent, center.blueComponent, accuracy: 0.05, name)
+                }
+                colors.insert(center)
+            }
+            XCTAssertEqual(colors.count, grades.count)
+            XCTAssertLessThan(tracks.staticTexts["?"].frame.maxY, tracks.staticTexts["Pale Sound"].frame.minY)
         }
     }
 #endif

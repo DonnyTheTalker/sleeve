@@ -67,11 +67,7 @@ struct AlbumGradeView: View {
             VStack(spacing: 14) {
                 HStack(spacing: 14) {
                     artwork.frame(width: 106, height: 106)
-                    VStack(alignment: .leading, spacing: 10) {
-                        caption
-                        arrows
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    caption
                 }
                 selector
             }
@@ -81,11 +77,7 @@ struct AlbumGradeView: View {
         } else {
             VStack(spacing: compact ? 12 : 20) {
                 artwork.layoutPriority(-1)
-                HStack(alignment: .top, spacing: 12) {
-                    caption
-                    Spacer(minLength: 0)
-                    arrows
-                }
+                caption
                 Divider()
                 selector
             }
@@ -113,41 +105,7 @@ struct AlbumGradeView: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-    }
-
-    @ViewBuilder private var arrows: some View {
-        if model.albums.count > 1 {
-            HStack(spacing: 4) {
-                if narrow || !compact {
-                    Text(String(format: "%02d / %02d", model.selectedIndex + 1, model.albums.count))
-                        .font(.system(size: 14).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.74))
-                        .padding(.trailing, 6)
-                }
-                arrow(previous: true)
-                arrow(previous: false)
-            }
-            .disabled(model.isBusy)
-            .fixedSize()
-        }
-    }
-
-    private func arrow(previous: Bool) -> some View {
-        let label = previous ? "Previous album" : "Next album"
-        return Button {
-            let count = model.albums.count
-            let index = (model.selectedIndex + (previous ? count - 1 : 1)) % count
-            Task { await model.select(index) }
-        } label: {
-            Image(systemName: previous ? "chevron.left" : "chevron.right")
-                .font(.system(size: 11, weight: .medium))
-                .frame(width: 32, height: 32)
-                .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .help(label)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var selector: some View {
@@ -161,6 +119,7 @@ struct AlbumGradeView: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: model.album.id) { focusedGrade = nil }
     }
 
     private func gradeButton(_ grade: Grade?) -> some View {
