@@ -7,23 +7,28 @@ struct SleeveApp: App {
     @State private var startup = LibraryStartup()
     @State private var pendingPanel: NSOpenPanel?
 
+    #if DEBUG
+        private let isAlbumDemo = ProcessInfo.processInfo.environment["SLEEVE_UI_TEST"] == "album"
+    #else
+        private let isAlbumDemo = false
+    #endif
+
     var body: some Scene {
         Window("sleeve", id: "artists") {
-            LibraryChooser(startup: startup, pendingPanel: $pendingPanel)
-                .frame(minWidth: 360, maxWidth: .infinity, minHeight: 320, maxHeight: .infinity)
-                .background(Color(nsColor: .textBackgroundColor))
-                .preferredColorScheme(.dark)
-                .handlesExternalEvents(preferring: ["file:"], allowing: ["file:"])
-                .onOpenURL { url in
-                    guard startup.hasStorage, url.isFileURL else { return }
-                    let panel = pendingPanel
-                    pendingPanel = nil
-                    startup.openFromFinder(url)
-                    panel?.cancel(nil)
+            #if DEBUG
+                if isAlbumDemo {
+                    AlbumWorkspaceDemo()
+                        .navigationTitle("Album Preview")
+                        .frame(minWidth: 360, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
+                        .preferredColorScheme(.dark)
+                } else {
+                    library
                 }
-                .task { await startup.start() }
+            #else
+                library
+            #endif
         }
-        .defaultSize(width: 900, height: 600)
+        .defaultSize(width: isAlbumDemo ? 1240 : 900, height: isAlbumDemo ? 820 : 600)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .newItem) {
@@ -33,5 +38,21 @@ struct SleeveApp: App {
                 }
             }
         }
+    }
+
+    private var library: some View {
+        LibraryChooser(startup: startup, pendingPanel: $pendingPanel)
+            .frame(minWidth: 360, maxWidth: .infinity, minHeight: 320, maxHeight: .infinity)
+            .background(Color(nsColor: .textBackgroundColor))
+            .preferredColorScheme(.dark)
+            .handlesExternalEvents(preferring: ["file:"], allowing: ["file:"])
+            .onOpenURL { url in
+                guard startup.hasStorage, url.isFileURL else { return }
+                let panel = pendingPanel
+                pendingPanel = nil
+                startup.openFromFinder(url)
+                panel?.cancel(nil)
+            }
+            .task { await startup.start() }
     }
 }

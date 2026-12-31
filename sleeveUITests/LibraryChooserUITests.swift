@@ -55,6 +55,7 @@ final class LibraryChooserUITests: XCTestCase {
     @MainActor
     private func launch(_ mode: String) -> XCUIElement {
         continueAfterFailure = false
+        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
         app.launchEnvironment["SLEEVE_UI_TEST"] = mode
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
