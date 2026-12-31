@@ -32,6 +32,10 @@ jobs:
       - name: Lint
         run: swiftlint lint --strict --no-cache sleeve sleeveTests sleeveUITests
       - name: Build and test
-        run: >-
-          xcodebuild test -project sleeve.xcodeproj -scheme sleeve
-          -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO
+        run: |
+          lock=sleeve.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          git ls-files --error-unmatch -- "$lock"
+          xcodebuild test -project sleeve.xcodeproj -scheme sleeve \
+            -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
+            -onlyUsePackageVersionsFromResolvedFile
+          git diff --exit-code HEAD -- "$lock"
