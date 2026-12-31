@@ -37,23 +37,27 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          storage_only() {
-            local path found=false
-            while IFS= read -r -d '' path; do
+          storage_impact() {
+            local status path impact=
+            while IFS= read -r -d '' status; do
+              [[ "$status" == M ]] || return 1
+              IFS= read -r -d '' path || return 1
               case "$path" in
-                .github/workflows/macos.yml) continue ;;
-                sleeve/Storage/LibraryPackage.swift) found=true ;;
-                sleeveTests/LibraryOpenTests.swift|sleeveTests/LibraryPackageTests.swift) found=true ;;
+                sleeve/Storage/LibraryPackage.swift) impact=lifecycle ;;
+                sleeveTests/LibraryOpenTests.swift|sleeveTests/LibraryPackageTests.swift) impact=${impact:-units} ;;
                 *) return 1 ;;
               esac
             done
-            [[ "$found" == true ]]
+            printf '%s\n' "$impact"
           }
 
-          # Check both sides of renames. Missing history keeps the full suite.
+          # Only narrow the suite for known modifications. Renames include a deletion.
           scope=()
-          if [[ -n "$BASE_SHA" ]] && git diff --name-only -z --no-renames "$BASE_SHA" HEAD -- | storage_only; then
-            scope=(-only-testing:sleeveTests)
+          if [[ -n "$BASE_SHA" ]] && impact=$(git diff --name-status -z --no-renames "$BASE_SHA" HEAD -- | storage_impact); then
+            case "$impact" in
+              units) scope=(-only-testing:sleeveTests) ;;
+              lifecycle) scope=(-only-testing:sleeveTests -only-testing:sleeveUITests/LibraryLifecycleUITests) ;;
+            esac
           fi
 
           lock=sleeve.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
