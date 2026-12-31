@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		BE781D112D78A3F2008B23C0 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = BE781D102D78A3F2008B23C0 /* GRDB */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		BE781D012D78A3F2008B23C1 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -52,6 +56,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BE781D112D78A3F2008B23C0 /* GRDB in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -111,6 +116,9 @@
 				BE781D052D78A3F2008B23C0 /* sleeve */,
 			);
 			name = sleeve;
+			packageProductDependencies = (
+				BE781D102D78A3F2008B23C0 /* GRDB */,
+			);
 			productName = sleeve;
 			productReference = BE781D042D78A3F2008B23C0 /* sleeve.app */;
 			productType = "com.apple.product-type.application";
@@ -189,6 +197,9 @@
 			);
 			mainGroup = BE781D062D78A3F2008B23C0;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				BE781D0F2D78A3F2008B23C0 /* XCRemoteSwiftPackageReference "GRDB.swift" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = BE781D072D78A3F2008B23C0 /* Products */;
 			projectDirPath = "";
@@ -406,6 +417,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		BE781D0F2D78A3F2008B23C0 /* XCRemoteSwiftPackageReference "GRDB.swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/groue/GRDB.swift.git";
+			requirement = {
+				kind = exactVersion;
+				version = 7.12.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		BE781D102D78A3F2008B23C0 /* GRDB */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BE781D0F2D78A3F2008B23C0 /* XCRemoteSwiftPackageReference "GRDB.swift" */;
+			productName = GRDB;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = BE781D022D78A3F2008B23C0 /* Project object */;
 }
