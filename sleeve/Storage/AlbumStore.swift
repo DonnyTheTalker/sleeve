@@ -1,0 +1,147 @@
+import Foundation
+import GRDB
+
+struct AlbumStore: Sendable {
+    enum StoreError: Error, Equatable {
+        case incompleteAlbum
+        case conflictingArtist
+        case conflictingRecording
+    }
+
+    let writer: any DatabaseWriter
+
+    func insert(_ album: StoredAlbum) async throws {
+        let edition = album.edition
+        guard !album.credits.isEmpty, !edition.tracks.isEmpty else { throw StoreError.incompleteAlbum }
+
+        try await writer.write { database in
+            try database.execute(
+                sql: "INSERT INTO album (id, title, year) VALUES (?, ?, ?)",
+                arguments: [album.id, album.title, album.year]
+            )
+            try CreditOwner.album.insert(album.credits, for: album.id, in: database)
+            try database.execute(
+                sql: "INSERT INTO edition (id, album_id, title) VALUES (?, ?, ?)",
+                arguments: [edition.id, album.id, edition.title]
+            )
+            for track in edition.tracks {
+                try Self.insertOrReuse(track.recording, in: database)
+                try database.execute(
+                    sql: "INSERT INTO track (edition_id, disc, position, recording_id) VALUES (?, ?, ?, ?)",
+                    arguments: [edition.id, track.disc, track.position, track.recording.id]
+                )
+            }
+        }
+    }
+
+    func album(id: UUID) async throws -> StoredAlbum? {
+        try await writer.read { database in
+            let rows = try Row.fetchAll(database, sql: """
+            SELECT album.title, album.year, edition.id AS edition_id, edition.title AS edition_title
+            FROM album LEFT JOIN edition ON edition.album_id = album.id
+            WHERE album.id = ? LIMIT 2
+            """, arguments: [id])
+            guard let row = rows.first else { return nil }
+            guard rows.count == 1, let editionID = try row.decode(UUID?.self, forColumn: "edition_id") else {
+                throw StoreError.incompleteAlbum
+            }
+            let credits = try CreditOwner.album.fetch(for: id, in: database)
+            let tracks = try Self.tracks(for: editionID, in: database)
+            guard !credits.isEmpty, !tracks.isEmpty else { throw StoreError.incompleteAlbum }
+            let edition = try StoredAlbum.Edition(
+                id: editionID, title: row.decode(forColumn: "edition_title"), tracks: tracks
+            )
+            return try StoredAlbum(
+                id: id, title: row.decode(forColumn: "title"), year: row.decode(forColumn: "year"),
+                credits: credits, edition: edition
+            )
+        }
+    }
+
+    private static func insertOrReuse(_ recording: StoredAlbum.Recording, in database: Database) throws {
+        let sql = "SELECT title, duration_seconds FROM recording WHERE id = ?"
+        if let row = try Row.fetchOne(database, sql: sql, arguments: [recording.id]) {
+            let credits = try CreditOwner.recording.fetch(for: recording.id, in: database)
+            let existing = try StoredAlbum.Recording(id: recording.id, row: row, credits: credits)
+            guard existing == recording else { throw StoreError.conflictingRecording }
+            return
+        }
+        try database.execute(
+            sql: "INSERT INTO recording (id, title, duration_seconds) VALUES (?, ?, ?)",
+            arguments: [recording.id, recording.title, recording.durationSeconds]
+        )
+        try CreditOwner.recording.insert(recording.credits, for: recording.id, in: database)
+    }
+
+    private static func tracks(for editionID: UUID, in database: Database) throws -> [StoredAlbum.Track] {
+        // Fetch credits once per recording, even when it occupies several positions.
+        let artists = try Row.fetchAll(database, sql: """
+        SELECT recording_id, artist_id, artist.name FROM recording_credit
+        LEFT JOIN artist ON artist.id = artist_id
+        WHERE recording_id IN (SELECT recording_id FROM track WHERE edition_id = ?)
+        ORDER BY recording_id, position
+        """, arguments: [editionID])
+        var credits: [UUID: [StoredAlbum.Artist]] = [:]
+        for row in artists {
+            let id: UUID = try row.decode(forColumn: "recording_id")
+            try credits[id, default: []].append(StoredAlbum.Artist(row: row))
+        }
+
+        let rows = try Row.fetchAll(database, sql: """
+        SELECT disc, position, recording_id, recording.title, duration_seconds FROM track
+        LEFT JOIN recording ON recording.id = recording_id
+        WHERE edition_id = ? ORDER BY disc, position
+        """, arguments: [editionID])
+        return try rows.map { row in
+            let id: UUID = try row.decode(forColumn: "recording_id")
+            let recording = try StoredAlbum.Recording(id: id, row: row, credits: credits[id] ?? [])
+            return try StoredAlbum.Track(
+                disc: row.decode(forColumn: "disc"), position: row.decode(forColumn: "position"), recording: recording
+            )
+        }
+    }
+
+    private enum CreditOwner: String {
+        case album, recording
+
+        func insert(_ credits: [StoredAlbum.Artist], for id: UUID, in database: Database) throws {
+            for (index, artist) in credits.enumerated() {
+                let sql = "SELECT name FROM artist WHERE id = ?"
+                if let name = try String.fetchOne(database, sql: sql, arguments: [artist.id]) {
+                    guard name == artist.name else { throw StoreError.conflictingArtist }
+                } else {
+                    try database.execute(
+                        sql: "INSERT INTO artist (id, name) VALUES (?, ?)", arguments: [artist.id, artist.name]
+                    )
+                }
+                try database.execute(sql: """
+                INSERT INTO \(rawValue)_credit (\(rawValue)_id, position, artist_id) VALUES (?, ?, ?)
+                """, arguments: [id, index + 1, artist.id])
+            }
+        }
+
+        func fetch(for id: UUID, in database: Database) throws -> [StoredAlbum.Artist] {
+            let rows = try Row.fetchAll(database, sql: """
+            SELECT credit.artist_id, artist.name FROM \(rawValue)_credit AS credit
+            LEFT JOIN artist ON artist.id = credit.artist_id
+            WHERE credit.\(rawValue)_id = ? ORDER BY credit.position
+            """, arguments: [id])
+            return try rows.map(StoredAlbum.Artist.init(row:))
+        }
+    }
+}
+
+private extension StoredAlbum.Artist {
+    init(row: Row) throws {
+        try self.init(id: row.decode(forColumn: "artist_id"), name: row.decode(forColumn: "name"))
+    }
+}
+
+private extension StoredAlbum.Recording {
+    init(id: UUID, row: Row, credits: [StoredAlbum.Artist]) throws {
+        try self.init(
+            id: id, title: row.decode(forColumn: "title"),
+            durationSeconds: row.decode(forColumn: "duration_seconds"), credits: credits
+        )
+    }
+}

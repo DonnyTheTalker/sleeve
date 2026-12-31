@@ -101,11 +101,18 @@ enum LibraryPackage {
         else { throw OpenError.damagedDatabase }
         try checkVersion(.schema, in: marker)
 
-        // Read-only SQLite can skip CHECK constraints. V1 defines only the metadata table.
+        // ANALYZE may add these statistics tables, depending on the SQLite build.
         let definitions = try String.fetchAll(database, sql: """
-        SELECT coalesce(sql, '') FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 2
-        """)
-        guard definitions == [metadataTable],
+        SELECT coalesce(sql, '') FROM sqlite_schema
+        WHERE NOT (type = 'table' AND name = tbl_name AND (
+            (name = 'sqlite_stat1' AND sql IS 'CREATE TABLE sqlite_stat1(tbl,idx,stat)') OR
+            (name = 'sqlite_stat4' AND sql IS 'CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)')
+        ))
+        LIMIT ?
+        """, arguments: [schema.count + 1])
+        guard definitions.sorted() == schema.sorted(),
+              try Row.fetchOne(database, sql: "PRAGMA foreign_key_check") == nil,
+              try Row.fetchOne(database, sql: AlbumSchema.invalidRows) == nil,
               let row = try Row.fetchOne(database, sql: "SELECT * FROM library_metadata"),
               case .blob = (row["library_id"] as DatabaseValue).storage,
               let identity = UUID.fromDatabaseValue(row["library_id"])
@@ -193,10 +200,14 @@ enum LibraryPackage {
     ) STRICT
     """
 
+    private static let schema = [metadataTable] + AlbumSchema.statements
+
     private static func initializeDatabase(in package: URL) async throws {
         let queue = try DatabaseQueue(path: package.appending(component: databaseName).path)
         try await queue.write { database in
-            try database.execute(sql: metadataTable)
+            for statement in schema {
+                try database.execute(sql: statement)
+            }
             try database.execute(sql: """
             INSERT INTO library_metadata (
                 singleton, library_id, schema_version, package_version, grade_change_version, rating_snapshot_version
