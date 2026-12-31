@@ -1,0 +1,107 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+struct LibraryChooser: View {
+    let startup: LibraryStartup
+
+    var body: some View {
+        switch startup.phase {
+        case .choosing:
+            prompt("Choose Library", symbol: "opticaldisc") {
+                Button("New Library…") { select(.create) }
+                    .keyboardShortcut("n")
+                Button("Open Library…") { select(.open) }
+                    .keyboardShortcut("o")
+                if startup.canCancelChoice {
+                    Button("Cancel", action: startup.cancelChoice)
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
+        case .busy:
+            ProgressView()
+                .accessibilityLabel("Loading library")
+        case let .ready(library):
+            ArtistsView()
+                .id(library.id)
+        case .locate:
+            prompt(
+                "Locate Library", symbol: "folder.badge.questionmark",
+                message: "Your last library is unavailable. It may have moved or be on a disconnected drive."
+            ) {
+                Button("Choose Another Library", action: startup.chooseAnother)
+                Button("Locate Library…") { select(.locate) }
+                    .keyboardShortcut(.defaultAction)
+            }
+        case let .failed(message):
+            prompt("Library Unavailable", symbol: "exclamationmark.triangle", message: message) {
+                Button("Try Again", action: startup.retryChoice)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    private func prompt(
+        _ title: String, symbol: String, message: String? = nil, @ViewBuilder actions: () -> some View
+    ) -> some View {
+        VStack(spacing: 20) {
+            Image(systemName: symbol)
+                .font(.system(size: 56, weight: .light))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 28, weight: .semibold, design: .serif))
+                    .accessibilityAddTraits(.isHeader)
+                if let message {
+                    Text(message)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12, content: actions)
+                VStack(spacing: 8, content: actions)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 360)
+        .padding(24)
+    }
+
+    private enum Selection {
+        case create, open, locate
+    }
+
+    private func select(_ selection: Selection) {
+        #if DEBUG
+            guard ProcessInfo.processInfo.environment["SLEEVE_UI_TEST"] == nil else { return }
+        #endif
+        guard let window = NSApp.mainWindow, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = selection == .create
+        if selection == .create {
+            panel.directoryURL = .musicDirectory
+            panel.prompt = "Create Library"
+            panel.message = """
+            Choose your Music folder to create Music/sleeve/sleeve.library.
+            Choose another folder to create sleeve.library directly inside it.
+            """
+        } else {
+            panel.treatsFilePackagesAsDirectories = true
+            panel.prompt = selection == .locate ? "Locate Library" : "Open Library"
+            panel.message = "Select the .library folder."
+        }
+
+        Task {
+            guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return }
+            if selection == .create {
+                await startup.create(in: url)
+            } else {
+                await startup.open(url)
+            }
+        }
+    }
+}
