@@ -31,6 +31,18 @@ struct AlbumStore: Sendable {
                     arguments: [edition.id, track.disc, track.position, track.recording.id]
                 )
             }
+            try database.execute(
+                sql: "INSERT INTO rating_session (id, album_id) VALUES (?, ?)",
+                arguments: [UUID(), album.id]
+            )
+            try database.execute(sql: """
+            INSERT INTO rating_order (album_id, recording_id, occurrence, position)
+            SELECT ?, recording_id,
+                   row_number() OVER (PARTITION BY recording_id ORDER BY disc, position),
+                   row_number() OVER (ORDER BY disc, position)
+            FROM track JOIN recording_grade USING (recording_id)
+            WHERE edition_id = ?
+            """, arguments: [album.id, edition.id])
         }
     }
 

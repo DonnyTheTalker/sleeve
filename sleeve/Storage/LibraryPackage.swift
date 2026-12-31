@@ -113,6 +113,7 @@ enum LibraryPackage {
         guard definitions.sorted() == schema.sorted(),
               try Row.fetchOne(database, sql: "PRAGMA foreign_key_check") == nil,
               try Row.fetchOne(database, sql: AlbumSchema.invalidRows) == nil,
+              try Row.fetchOne(database, sql: RatingSchema.invalidRows) == nil,
               let row = try Row.fetchOne(database, sql: "SELECT * FROM library_metadata"),
               case .blob = (row["library_id"] as DatabaseValue).storage,
               let identity = UUID.fromDatabaseValue(row["library_id"])
@@ -200,7 +201,7 @@ enum LibraryPackage {
     ) STRICT
     """
 
-    private static let schema = [metadataTable] + AlbumSchema.statements
+    private static let schema = [metadataTable] + AlbumSchema.statements + RatingSchema.statements
 
     private static func initializeDatabase(in package: URL) async throws {
         let queue = try DatabaseQueue(path: package.appending(component: databaseName).path)
