@@ -1,9 +1,11 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 struct LibraryChooser: View {
     let startup: LibraryStartup
+    @Binding var pendingPanel: NSOpenPanel?
 
     var body: some View {
         switch startup.phase {
@@ -74,14 +76,13 @@ struct LibraryChooser: View {
     }
 
     private func select(_ selection: Selection) {
-        #if DEBUG
-            guard ProcessInfo.processInfo.environment["SLEEVE_UI_TEST"] == nil else { return }
-        #endif
-        guard let window = NSApp.mainWindow, window.attachedSheet == nil else { return }
+        guard startup.hasStorage, pendingPanel == nil,
+              let window = NSApp.mainWindow, window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
+        panel.canChooseDirectories = selection == .create
+        panel.canChooseFiles = selection != .create
         panel.canCreateDirectories = selection == .create
+        panel.treatsFilePackagesAsDirectories = false
         if selection == .create {
             panel.directoryURL = .musicDirectory
             panel.prompt = "Create Library"
@@ -90,17 +91,23 @@ struct LibraryChooser: View {
             Choose another folder to create sleeve.library directly inside it.
             """
         } else {
-            panel.treatsFilePackagesAsDirectories = true
+            panel.allowedContentTypes = [UTType(exportedAs: "app.sleeve.sleeve.library", conformingTo: .package)]
             panel.prompt = selection == .locate ? "Locate Library" : "Open Library"
-            panel.message = "Select the .library folder."
+            panel.message = "Select a .library package."
         }
 
-        Task {
-            guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return }
-            if selection == .create {
-                await startup.create(in: url)
-            } else {
-                await startup.open(url)
+        pendingPanel = panel
+        panel.beginSheetModal(for: window) { response in
+            Task {
+                // Finder can supersede the sheet even after OK but before this task runs.
+                guard pendingPanel === panel else { return }
+                pendingPanel = nil
+                guard response == .OK, let url = panel.url else { return }
+                if selection == .create {
+                    await startup.create(in: url)
+                } else {
+                    await startup.open(url)
+                }
             }
         }
     }

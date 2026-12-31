@@ -15,8 +15,13 @@ final class LibraryStartup {
     private(set) var phase: Phase = .busy
     private let bookmarks: LibraryBookmarks?
     private var didStart = false
+    private var pendingFinderURLs: [URL] = []
     private var expectedID: UUID?
     private var previousLibrary: LibraryPackage.Descriptor?
+
+    var hasStorage: Bool {
+        bookmarks != nil
+    }
 
     var canCancelChoice: Bool {
         phase == .choosing && previousLibrary != nil
@@ -53,29 +58,37 @@ final class LibraryStartup {
         didStart = true
         do {
             guard let saved = try await bookmarks.load() else {
-                phase = .choosing
+                finish(.choosing)
                 return
             }
             expectedID = saved.id
             if let opened = try await bookmarks.reopen(saved) {
                 expectedID = nil
-                phase = .ready(opened)
+                finish(.ready(opened))
             } else {
-                phase = .locate
+                finish(.locate)
             }
         } catch {
-            phase = .failed(message(for: error))
+            finish(.failed(message(for: error)))
         }
+    }
+
+    func openFromFinder(_ url: URL) {
+        guard hasStorage, url.isFileURL else { return }
+        pendingFinderURLs.append(url)
+        guard !didStart || phase != .busy else { return }
+        didStart = true
+        finish(phase)
     }
 
     func create(in parent: URL) async {
         guard phase == .choosing else { return }
-        await select(parent, creating: true)
+        await select(parent, via: .create)
     }
 
     func open(_ url: URL) async {
         guard phase == .choosing || phase == .locate else { return }
-        await select(url, creating: false)
+        await select(url, via: .open)
     }
 
     func chooseAnother() {
@@ -98,19 +111,37 @@ final class LibraryStartup {
         phase = expectedID == nil ? .choosing : .locate
     }
 
-    private func select(_ url: URL, creating: Bool) async {
+    /// Wait for the current write (including stale bookmark renewal) before opening the next URL.
+    private func finish(_ result: Phase) {
+        guard !pendingFinderURLs.isEmpty else {
+            phase = result
+            return
+        }
+        if case let .ready(library) = result { previousLibrary = library }
+        let url = pendingFinderURLs.removeFirst()
+        phase = .busy
+        Task { await select(url, via: .finder) }
+    }
+
+    private enum Selection {
+        case create, open, finder
+    }
+
+    private func select(_ url: URL, via selection: Selection) async {
         guard let bookmarks else { return }
         let previous = phase
-        phase = .busy
+        if selection != .finder { phase = .busy }
         do {
-            let opened = try await bookmarks.select(url, creating: creating, expectedID: expectedID)
+            let opened = try await bookmarks.select(
+                url, creating: selection == .create, expectedID: selection == .open ? expectedID : nil
+            )
             previousLibrary = nil
             expectedID = nil
-            phase = .ready(opened)
-        } catch is CancellationError {
-            phase = previous
+            finish(.ready(opened))
+        } catch is CancellationError where selection != .finder {
+            finish(previous)
         } catch {
-            phase = .failed(message(for: error))
+            finish(.failed(message(for: error)))
         }
     }
 
