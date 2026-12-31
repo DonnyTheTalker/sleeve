@@ -43,10 +43,20 @@ struct ArtistsView: View {
             Image(systemName: "line.3.horizontal.decrease")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("Filter artists", text: $filter)
+            TextField("", text: $filter)
                 .textFieldStyle(.plain)
                 .focused($isFilterFocused)
                 .frame(minWidth: 0, maxWidth: .infinity)
+                // The native prompt can retain the horizontal scroll offset after clearing.
+                .background(alignment: .leading) {
+                    if filter.isEmpty {
+                        Text("Filter artists")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .accessibilityLabel("Filter artists")
                 .onExitCommand {
                     if filter.isEmpty {
