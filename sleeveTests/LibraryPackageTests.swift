@@ -26,10 +26,18 @@ final class LibraryPackageTests {
             #expect(try contents(of: original.appending(component: folder)).isEmpty)
         }
         let identity = try checkDatabase(in: original)
+        let opened = try await LibraryPackage.open(at: original)
+        #expect(opened.url == original)
+        #expect(opened.id == identity)
 
         let copy = root.appending(component: "Moved.library")
         try files.copyItem(at: original, to: copy)
         try files.removeItem(at: original)
+        await #expect(throws: LibraryPackage.OpenError.missing) { try await LibraryPackage.open(at: original) }
+        #expect(!files.fileExists(atPath: original.path))
+        let moved = try await LibraryPackage.open(at: copy)
+        #expect(moved.url == copy)
+        #expect(moved.id == identity)
         await #expect(throws: POSIXError(.EEXIST)) { try await LibraryPackage.create(at: copy) }
         #expect(try checkDatabase(in: copy) == identity)
 
@@ -74,6 +82,7 @@ final class LibraryPackageTests {
         let urls = try invalid.map { try #require(URL(string: $0, relativeTo: root)) }
         for target in [remote, host] + urls + paths.map({ root.appending(path: $0) }) {
             await #expect(throws: (any Error).self) { try await LibraryPackage.create(at: target) }
+            await #expect(throws: LibraryPackage.OpenError.self) { try await LibraryPackage.open(at: target) }
         }
         #expect(try contents(of: root) == ["File"])
     }
@@ -95,6 +104,7 @@ final class LibraryPackageTests {
 
         for target in [empty, damaged, file, link] {
             await #expect(throws: (any Error).self) { try await LibraryPackage.create(at: target) }
+            await #expect(throws: LibraryPackage.OpenError.invalidPackage) { try await LibraryPackage.open(at: target) }
         }
 
         #expect(try contents(of: empty).isEmpty)
