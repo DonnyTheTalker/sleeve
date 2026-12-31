@@ -1,8 +1,8 @@
 import Carbon.HIToolbox
 import XCTest
 
+@MainActor
 extension XCTestCase {
-    @MainActor
     func useEnglishKeyboard() throws {
         let original = try KeyboardSource.current()
         guard !original.isEnglish else { return }
