@@ -14,6 +14,9 @@ final class LibraryStartup {
 
     private(set) var phase: Phase = .busy
     private let bookmarks: LibraryBookmarks?
+    #if DEBUG
+        private(set) var lifecycle: LibraryLifecycleFixture?
+    #endif
     private var didStart = false
     private var pendingFinderURLs: [URL] = []
     private var expectedID: UUID?
@@ -31,7 +34,13 @@ final class LibraryStartup {
         #if DEBUG
             let environment = ProcessInfo.processInfo.environment
             let mode = environment["SLEEVE_UI_TEST"]
-            if mode != nil || environment.keys.contains(where: { $0.hasPrefix("XCTest") }) {
+            let session = environment["SLEEVE_UI_TEST_SESSION"]
+            if mode != nil || session != nil || environment.keys.contains(where: { $0.hasPrefix("XCTest") }) {
+                if let fixture = LibraryLifecycleFixture(mode: mode, session: session) {
+                    lifecycle = fixture
+                    bookmarks = fixture.bookmarks
+                    return
+                }
                 bookmarks = nil
                 switch mode {
                 case "artists":
@@ -74,6 +83,9 @@ final class LibraryStartup {
     }
 
     func openFromFinder(_ url: URL) {
+        #if DEBUG
+            guard lifecycle == nil else { return }
+        #endif
         guard hasStorage, url.isFileURL else { return }
         pendingFinderURLs.append(url)
         guard !didStart || phase != .busy else { return }
@@ -155,6 +167,8 @@ final class LibraryStartup {
             "Choose a folder outside an existing library."
         case LibraryBookmarks.Failure.invalidMusicFolder:
             "The sleeve folder in Music must be a regular folder, not a link."
+        case LibraryBookmarks.Failure.inTrash:
+            "Move the item out of the Trash or choose another location."
         case LibraryPackage.OpenError.unsupportedVersion:
             "This library needs a compatible version of sleeve."
         case LibraryPackage.OpenError.damagedDatabase:

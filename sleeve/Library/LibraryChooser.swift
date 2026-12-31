@@ -26,6 +26,9 @@ struct LibraryChooser: View {
         case let .ready(library):
             ArtistsView()
                 .id(library.id)
+            #if DEBUG
+                .accessibilityIdentifier("library.\(library.id.uuidString)", isEnabled: startup.lifecycle != nil)
+            #endif
         case .locate:
             prompt(
                 "Locate Library", symbol: "folder.badge.questionmark",
@@ -76,6 +79,14 @@ struct LibraryChooser: View {
     }
 
     private func select(_ selection: Selection) {
+        #if DEBUG
+            if let fixture = startup.lifecycle {
+                if selection == .create, let directory = fixture.newLibraryDirectory {
+                    Task { await startup.create(in: directory) }
+                }
+                return
+            }
+        #endif
         guard startup.hasStorage, pendingPanel == nil,
               let window = NSApp.mainWindow, window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
