@@ -11,17 +11,131 @@ enum LibraryPackage {
         let cleanup: any Error
     }
 
+    struct Descriptor: Equatable, Sendable {
+        let url: URL
+        let id: UUID
+    }
+
+    enum Format: String, CaseIterable {
+        case schema = "schema_version"
+        case package = "package_version"
+        case gradeChange = "grade_change_version"
+        case ratingSnapshot = "rating_snapshot_version"
+    }
+
+    enum OpenError: Error, Equatable {
+        case missing
+        case inaccessible
+        case invalidPackage
+        case damagedDatabase
+        case unsupportedVersion(Format, Int64)
+    }
+
+    static func open(at source: URL) async throws -> Descriptor {
+        let url = source.absoluteURL
+        guard isPackageURL(url) else { throw OpenError.invalidPackage }
+        do {
+            let package: DirectoryHandle
+            do {
+                package = try DirectoryHandle(url)
+            } catch let error as POSIXError where error.code == .ENOENT {
+                throw OpenError.missing
+            }
+
+            let entries = try requiredEntries(in: package)
+            let identity = try await readIdentity(in: url)
+            guard try requiredEntries(in: package) == entries else { throw OpenError.invalidPackage }
+            return Descriptor(url: url, id: identity)
+        } catch let error as POSIXError {
+            switch error.code {
+            case .ENOENT, .ELOOP, .ENOTDIR, .ESTALE: throw OpenError.invalidPackage
+            default: throw OpenError.inaccessible
+            }
+        } catch let error as DatabaseError {
+            switch error.resultCode {
+            case .SQLITE_CANTOPEN, .SQLITE_IOERR, .SQLITE_BUSY: throw OpenError.inaccessible
+            default: throw OpenError.damagedDatabase
+            }
+        }
+    }
+
+    private static func requiredEntries(in package: DirectoryHandle) throws -> [EntryIdentity] {
+        try package.verifyIdentity()
+        var entries = try folders.map { try package.identity(of: $0, type: S_IFDIR) }
+        try entries.append(package.identity(of: databaseName, type: S_IFREG))
+        // An immutable connection would silently ignore pending changes in a journal.
+        for suffix in ["-wal", "-shm", "-journal"] {
+            var entry = stat()
+            guard fstatat(package.descriptor, databaseName + suffix, &entry, AT_SYMLINK_NOFOLLOW) == -1 else {
+                throw OpenError.invalidPackage
+            }
+            if errno != ENOENT { try check(-1) }
+        }
+        return entries
+    }
+
+    private static func readIdentity(in url: URL) async throws -> UUID {
+        var configuration = Configuration()
+        configuration.readonly = true
+        // Read-only alone can still create SQLite sidecars for a closed WAL database.
+        let immutable = URLQueryItem(name: "immutable", value: "1")
+        let uri = url.appending(component: databaseName).appending(queryItems: [immutable])
+        let queue = try DatabaseQueue(path: uri.absoluteString, configuration: configuration)
+        let identity = try await queue.read { try validateMetadata(in: $0) }
+        try queue.close()
+        return identity
+    }
+
+    private static func validateMetadata(in database: Database) throws -> UUID {
+        try database.execute(sql: "PRAGMA trusted_schema = OFF")
+        guard try database.tableExists("library_metadata"),
+              try String.fetchAll(database, sql: "PRAGMA integrity_check") == ["ok"]
+        else { throw OpenError.damagedDatabase }
+
+        // A newer schema may no longer have the other version-one columns.
+        let rows = try Row.fetchAll(database, sql: """
+        SELECT singleton, schema_version FROM library_metadata LIMIT 2
+        """)
+        guard rows.count == 1, let marker = rows.first,
+              case .int64(1) = (marker["singleton"] as DatabaseValue).storage
+        else { throw OpenError.damagedDatabase }
+        try checkVersion(.schema, in: marker)
+
+        // Read-only SQLite can skip CHECK constraints. V1 defines only the metadata table.
+        let definitions = try String.fetchAll(database, sql: """
+        SELECT coalesce(sql, '') FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 2
+        """)
+        guard definitions == [metadataTable],
+              let row = try Row.fetchOne(database, sql: "SELECT * FROM library_metadata"),
+              case .blob = (row["library_id"] as DatabaseValue).storage,
+              let identity = UUID.fromDatabaseValue(row["library_id"])
+        else { throw OpenError.damagedDatabase }
+
+        for format in Format.allCases where format != .schema {
+            try checkVersion(format, in: row)
+        }
+        return identity
+    }
+
+    private static func checkVersion(_ format: Format, in row: Row) throws {
+        guard case let .int64(version) = (row[format.rawValue] as DatabaseValue).storage, version > 0 else {
+            throw OpenError.damagedDatabase
+        }
+        guard version == 1 else { throw OpenError.unsupportedVersion(format, version) }
+    }
+
+    private static func isPackageURL(_ target: URL) -> Bool {
+        let path = target.path
+        return target.isFileURL && (target.host() ?? "").isEmpty &&
+            target.query() == nil && target.fragment() == nil &&
+            path.hasPrefix("/") && target.pathExtension == "library" &&
+            // Reject encoded separators and NULs that would change the filesystem path.
+            target.path(percentEncoded: false) == (target.hasDirectoryPath ? path + "/" : path)
+    }
+
     static func create(at destination: URL, beforePublish: (URL) throws -> Void = { _ in }) async throws {
         let target = destination.absoluteURL
-        let path = target.path
-        guard target.isFileURL, (target.host() ?? "").isEmpty,
-              target.query() == nil, target.fragment() == nil,
-              path.hasPrefix("/"), target.pathExtension == "library",
-              // Reject encoded separators and NULs that would change the filesystem path.
-              target.path(percentEncoded: false) == (target.hasDirectoryPath ? path + "/" : path)
-        else {
-            throw CocoaError(.fileWriteInvalidFileName)
-        }
+        guard isPackageURL(target) else { throw CocoaError(.fileWriteInvalidFileName) }
 
         let parent = try DirectoryHandle(target.deletingLastPathComponent())
         // Keep the source out of the destination's potentially shared namespace.
@@ -68,19 +182,21 @@ enum LibraryPackage {
         }
     }
 
+    private static let metadataTable = """
+    CREATE TABLE library_metadata (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        library_id BLOB NOT NULL CHECK (length(library_id) = 16),
+        schema_version INTEGER NOT NULL CHECK (schema_version > 0),
+        package_version INTEGER NOT NULL CHECK (package_version > 0),
+        grade_change_version INTEGER NOT NULL CHECK (grade_change_version > 0),
+        rating_snapshot_version INTEGER NOT NULL CHECK (rating_snapshot_version > 0)
+    ) STRICT
+    """
+
     private static func initializeDatabase(in package: URL) async throws {
         let queue = try DatabaseQueue(path: package.appending(component: databaseName).path)
         try await queue.write { database in
-            try database.execute(sql: """
-            CREATE TABLE library_metadata (
-                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                library_id BLOB NOT NULL CHECK (length(library_id) = 16),
-                schema_version INTEGER NOT NULL CHECK (schema_version > 0),
-                package_version INTEGER NOT NULL CHECK (package_version > 0),
-                grade_change_version INTEGER NOT NULL CHECK (grade_change_version > 0),
-                rating_snapshot_version INTEGER NOT NULL CHECK (rating_snapshot_version > 0)
-            ) STRICT
-            """)
+            try database.execute(sql: metadataTable)
             try database.execute(sql: """
             INSERT INTO library_metadata (
                 singleton, library_id, schema_version, package_version, grade_change_version, rating_snapshot_version
@@ -153,6 +269,7 @@ private final class DirectoryHandle {
         var entry = stat()
         try check(fstatat(descriptor, name, &entry, AT_SYMLINK_NOFOLLOW))
         guard entry.st_mode & S_IFMT == type else { throw POSIXError(.ESTALE) }
+        if type == S_IFREG, entry.st_nlink != 1 { throw POSIXError(.ESTALE) }
         return EntryIdentity(device: entry.st_dev, inode: entry.st_ino, type: type)
     }
 
