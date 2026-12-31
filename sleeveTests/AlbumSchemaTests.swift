@@ -26,8 +26,9 @@ final class AlbumSchemaTests {
             WHERE schema = 'main' AND name NOT GLOB 'sqlite_*' AND strict = 1
             ORDER BY name
             """)
-            try #require(tables == ["album", "album_credit", "artist", "edition", "library_metadata",
-                                    "recording", "recording_credit", "track"])
+            try #require(tables == ["album", "album_credit", "artist", "edition", "grade_change", "library_metadata",
+                                    "rating_order", "rating_session", "recording", "recording_credit",
+                                    "recording_grade", "track"])
             for table in tables where table != "library_metadata" {
                 #expect(try Int.fetchOne(database, sql: "SELECT count(*) FROM \(table)") == 0)
             }
@@ -42,6 +43,7 @@ final class AlbumSchemaTests {
             try database.execute(sql: """
             INSERT INTO artist VALUES (zeroblob(16), 'Artist');
             INSERT INTO album VALUES (zeroblob(16), 'Album', NULL);
+            INSERT INTO rating_session (id, album_id) VALUES (randomblob(16), zeroblob(16));
             INSERT INTO edition VALUES (zeroblob(16), zeroblob(16), NULL);
             INSERT INTO recording VALUES (zeroblob(16), 'Title', NULL), (randomblob(16), 'Title', 0);
             INSERT INTO album_credit VALUES (zeroblob(16), 1, zeroblob(16));
