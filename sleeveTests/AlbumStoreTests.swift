@@ -1,0 +1,122 @@
+import Foundation
+import GRDB
+@testable import sleeve
+import Testing
+
+final class AlbumStoreTests {
+    private let package: URL
+    private let queue: DatabaseQueue
+    private var store: AlbumStore { AlbumStore(writer: queue) }
+    private let first = StoredAlbum.Artist(id: UUID(), name: "Circuit")
+    private let second = StoredAlbum.Artist(id: UUID(), name: "Circuit")
+
+    init() async throws {
+        package = URL.temporaryDirectory.appending(component: UUID().uuidString + ".library")
+        try await LibraryPackage.create(at: package)
+        queue = try DatabaseQueue(path: package.appending(component: "library.sqlite").path)
+    }
+
+    deinit {
+        try? queue.close()
+        try? FileManager.default.removeItem(at: package)
+    }
+
+    @Test
+    func reopensDistinctOccurrencesInDiscOrder() async throws {
+        let shared = StoredAlbum.Recording(
+            id: UUID(), title: "1979", durationSeconds: nil, credits: [second, first]
+        )
+        let live = StoredAlbum.Recording(id: UUID(), title: "1979", durationSeconds: 240, credits: [first])
+        let opening = StoredAlbum.Track(disc: 1, position: 1, recording: shared)
+        let alternate = StoredAlbum.Track(disc: 1, position: 7, recording: live)
+        let repeatTrack = StoredAlbum.Track(disc: 2, position: 1, recording: shared)
+        let edition = StoredAlbum.Edition(id: UUID(), title: nil, tracks: [repeatTrack, alternate, opening])
+        let album = StoredAlbum(id: UUID(), title: "Signals", year: nil, credits: [first, second], edition: edition)
+
+        try await store.insert(album)
+        try queue.close()
+        _ = try await LibraryPackage.open(at: package)
+        let reopened = try DatabaseQueue(path: package.appending(component: "library.sqlite").path)
+        let saved = try await AlbumStore(writer: reopened).album(id: album.id)
+        try reopened.close()
+
+        let ordered = StoredAlbum.Edition(id: edition.id, title: nil, tracks: [opening, alternate, repeatTrack])
+        let expected = StoredAlbum(
+            id: album.id, title: "Signals", year: nil, credits: [first, second], edition: ordered
+        )
+        #expect(saved == expected)
+    }
+
+    @Test
+    func sameTitleAlbumsCanShareAnExistingRecording() async throws {
+        let recording = StoredAlbum.Recording(id: UUID(), title: "Drift", durationSeconds: 92, credits: [first])
+        let track = StoredAlbum.Track(disc: 1, position: 1, recording: recording)
+        let original = album(credits: [first], tracks: [track])
+        let compilation = album(credits: [second, first], tracks: [track])
+        try await store.insert(original)
+        try await store.insert(compilation)
+
+        #expect(try await store.album(id: original.id) == original)
+        #expect(try await store.album(id: compilation.id) == compilation)
+        #expect(try await store.album(id: UUID()) == nil)
+        let count = try await queue.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM recording") }
+        #expect(count == 1)
+    }
+
+    @Test
+    func conflictingIdentitiesLeaveTheSavedAlbumUntouched() async throws {
+        let recording = StoredAlbum.Recording(id: UUID(), title: "Drift", durationSeconds: 92, credits: [first, second])
+        let track = StoredAlbum.Track(disc: 1, position: 1, recording: recording)
+        let original = album(credits: [first], tracks: [track])
+        try await store.insert(original)
+
+        let renamed = StoredAlbum.Artist(id: first.id, name: "Relay")
+        let other = album(credits: [renamed], tracks: [track])
+        await #expect(throws: AlbumStore.StoreError.conflictingArtist) { try await store.insert(other) }
+        #expect(try await store.album(id: other.id) == nil)
+
+        let id = recording.id
+        let retitled = StoredAlbum.Recording(id: id, title: "Live", durationSeconds: 92, credits: [first, second])
+        let untimed = StoredAlbum.Recording(id: id, title: "Drift", durationSeconds: nil, credits: [first, second])
+        let reordered = StoredAlbum.Recording(id: id, title: "Drift", durationSeconds: 92, credits: [second, first])
+        for conflict in [retitled, untimed, reordered] {
+            let attempt = album(credits: [first], tracks: [.init(disc: 1, position: 1, recording: conflict)])
+            await #expect(throws: AlbumStore.StoreError.conflictingRecording) { try await store.insert(attempt) }
+            #expect(try await store.album(id: attempt.id) == nil)
+        }
+        #expect(try await store.album(id: original.id) == original)
+    }
+
+    @Test
+    func duplicatePositionRollsBackEveryTable() async throws {
+        let studio = StoredAlbum.Recording(id: UUID(), title: "Drift", durationSeconds: 92, credits: [first])
+        let live = StoredAlbum.Recording(id: UUID(), title: "Drift", durationSeconds: 96, credits: [second])
+        let opening = StoredAlbum.Track(disc: 1, position: 1, recording: studio)
+        let duplicate = StoredAlbum.Track(disc: 1, position: 1, recording: live)
+        let invalid = album(credits: [first], tracks: [opening, duplicate])
+        await #expect(throws: DatabaseError.self) { try await store.insert(invalid) }
+
+        try await queue.read { database in
+            for table in ["artist", "album", "album_credit", "edition", "recording", "recording_credit", "track"] {
+                let count = try Int.fetchOne(database, sql: "SELECT count(*) FROM \(table)")
+                #expect(count == 0, "Left rows in \(table)")
+            }
+        }
+    }
+
+    @Test
+    func requiresAlbumArtistsAndTracks() async throws {
+        let recording = StoredAlbum.Recording(id: UUID(), title: "Drift", durationSeconds: nil, credits: [first])
+        let uncredited = album(credits: [], tracks: [.init(disc: 1, position: 1, recording: recording)])
+        let empty = album(credits: [first], tracks: [])
+        for invalid in [uncredited, empty] {
+            await #expect(throws: AlbumStore.StoreError.incompleteAlbum) { try await store.insert(invalid) }
+            #expect(try await store.album(id: invalid.id) == nil)
+        }
+    }
+
+    private func album(credits: [StoredAlbum.Artist], tracks: [StoredAlbum.Track]) -> StoredAlbum {
+        let edition = StoredAlbum.Edition(id: UUID(), title: "Standard", tracks: tracks)
+        return StoredAlbum(id: UUID(), title: "Signals", year: 2005, credits: credits, edition: edition)
+    }
+}
