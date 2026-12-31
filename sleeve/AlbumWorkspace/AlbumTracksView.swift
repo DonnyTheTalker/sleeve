@@ -1,0 +1,101 @@
+import SwiftUI
+
+@MainActor
+struct AlbumTracksView: View {
+    let model: AlbumWorkspaceModel
+    let compact: Bool
+
+    private enum RowID: Hashable {
+        case header(Grade?)
+        case track(AlbumRating.Position)
+    }
+
+    @State private var position = ScrollPosition(idType: RowID.self)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            heading
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(model.sections, id: \.grade) { section in
+                        header(section.grade)
+                            .id(RowID.header(section.grade))
+                        ForEach(section.tracks, id: \.slot) { track in
+                            row(track)
+                                .id(RowID.track(track.slot))
+                        }
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.bottom, 14)
+            }
+            .scrollPosition($position, anchor: .top)
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
+                // Only re-anchor on reflow. An offset-only change can be the user scrolling away.
+                guard old.containerSize != new.containerSize || old.contentSize != new.contentSize,
+                      old.containerSize.height > 0, old.contentSize.height > old.containerSize.height,
+                      old.visibleRect.maxY >= old.contentSize.height - 1 else { return }
+                position.scrollTo(y: max(0, new.contentSize.height - new.containerSize.height))
+            }
+            .accessibilityIdentifier("album.tracks")
+        }
+    }
+
+    private var heading: some View {
+        let total = model.album.edition.tracks.count
+        let rated = model.ratedCount
+        return HStack(spacing: 10) {
+            Text("Track ratings")
+                .font(.system(size: compact ? 19 : 21, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            Text("\(rated)/\(total) rated")
+                .font(.system(size: 14))
+                .foregroundStyle(.white.opacity(0.74))
+            ProgressView(value: Double(rated), total: Double(max(1, total)))
+                .tint(.white.opacity(0.8))
+                .frame(width: compact ? 48 : 64)
+                .accessibilityHidden(true)
+        }
+        .padding(.bottom, compact ? 12 : 18)
+    }
+
+    private func header(_ grade: Grade?) -> some View {
+        Text(grade?.rawValue ?? "?")
+            .font(.system(size: 20, weight: .bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .background(bandColor(grade))
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityHint(grade == nil ? "Unrated tracks" : "Track grade")
+    }
+
+    private func bandColor(_ grade: Grade?) -> Color {
+        switch grade {
+        case .tierS: Color(red: 0.82, green: 0.23, blue: 0.14)
+        case .tierA: Color(red: 0.74, green: 0.35, blue: 0.03)
+        case .tierB: Color(red: 0.13, green: 0.52, blue: 0.30)
+        case .tierC: Color(red: 0.13, green: 0.45, blue: 0.75)
+        case .tierD: Color(red: 0.34, green: 0.36, blue: 0.56)
+        case nil: Color(red: 0.42, green: 0.42, blue: 0.44)
+        }
+    }
+
+    private func row(_ track: StoredAlbum.Track) -> some View {
+        Text(track.recording.title)
+            .font(.system(size: 15, weight: .medium))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white.opacity(0.04))
+            .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+private extension StoredAlbum.Track {
+    var slot: AlbumRating.Position {
+        .init(disc: disc, position: position)
+    }
+}

@@ -7,6 +7,7 @@ final class ArtistsUITests: XCTestCase {
     @MainActor
     override func setUp() async throws {
         continueAfterFailure = false
+        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
         app.launchEnvironment["SLEEVE_UI_TEST"] = "artists"
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))

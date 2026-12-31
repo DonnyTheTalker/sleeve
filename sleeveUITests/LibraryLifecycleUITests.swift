@@ -6,6 +6,7 @@
         func testReopensCreatedLibraryAfterQuit() throws {
             continueAfterFailure = false
             let app = XCUIApplication()
+            app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
             app.launchEnvironment["SLEEVE_UI_TEST"] = "lifecycle"
             app.launchEnvironment["SLEEVE_UI_TEST_SESSION"] = UUID().uuidString
 
