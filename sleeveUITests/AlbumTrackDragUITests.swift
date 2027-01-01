@@ -4,8 +4,8 @@
     @MainActor
     extension AlbumWorkspaceUITests {
         func testTrackDragReordersBothWaysAndRestoresEditionOrder() throws {
-            grade("A").click()
-            XCTAssertTrue(grade("A").wait(for: \.isSelected, toEqual: true, timeout: 3))
+            score("A").click()
+            XCTAssertTrue(score("A").wait(for: \.isSelected, toEqual: true, timeout: 3))
             checkCounts("0/5", songs: 4)
             captureDesk("Before track drag")
 
@@ -30,7 +30,7 @@
             selectLongAlbum()
             window.buttons["album.select.0"].click()
             checkCounts("3/5", songs: 7)
-            XCTAssertTrue(grade("A").isSelected)
+            XCTAssertTrue(score("A").isSelected)
             checkOrder(band("S"), track(3), track(2), track(1), band("A"))
             captureDesk("Returned to manual order in S")
 
@@ -43,7 +43,7 @@
             drag(track(3), to: point(band("?")))
             checkCounts("0/5", songs: 4)
             checkOrder(band("?"), track(1), track(2), track(3), track(4), track(5))
-            XCTAssertTrue(grade("A").isSelected)
+            XCTAssertTrue(score("A").isSelected)
             captureDesk("Edition order restored")
         }
 
@@ -62,16 +62,16 @@
             checkValue(track(4), "Disc 1, track 4, B")
             checkOrder(band("B"), track(1), track(4), track(3), track(2), band("C"))
             checkCounts("4/5", songs: 8)
-            XCTAssertTrue(grade("?").isSelected)
+            XCTAssertTrue(score("?").isSelected)
             captureDesk("Tracks inserted before and after")
         }
 
         func testTrackDragOutsideCancelsAndPreservesClickAndKeyboard() {
             let song = track(1, named: "Pale Sound")
-            drag(song, to: point(grade("A")))
+            drag(song, to: point(score("A")))
             checkCounts("0/5", songs: 4)
             checkOrder(band("?"), song, track(2), track(3), track(4), track(5))
-            XCTAssertTrue(grade("?").isSelected)
+            XCTAssertTrue(score("?").isSelected)
             captureDesk("Cancelled outside track pane")
 
             song.click()
@@ -79,7 +79,7 @@
             choose("D")
             checkValue(song, "Disc 1, track 1, D")
             checkOrder(band("D"), song, band("?"))
-            grade("?").click()
+            score("?").click()
             app.typeKey(.tab, modifierFlags: [])
             app.typeKey(.space, modifierFlags: [])
             XCTAssertTrue(choice("D").wait(for: \.isSelected, toEqual: true, timeout: 3))
@@ -110,11 +110,11 @@
             checkValue(first, "Disc 1, track 1, Unrated")
             checkValue(second, "Disc 2, track 1, Unrated")
             checkOrder(band("?"), first, track(5), track(12), second, track(2, disc: 2))
-            XCTAssertTrue(grade("B").isSelected)
+            XCTAssertTrue(score("B").isSelected)
             captureDesk("Both occurrences restored across discs")
         }
 
-        func testMinimumTrackDropBarGradesWrappedTitleIntoOffscreenTier() throws {
+        func testMinimumTrackDropBarScoresWrappedTitleIntoOffscreenTier() throws {
             selectLongAlbum()
             resize(to: CGSize(width: 360, height: 480))
             XCTAssertLessThan(window.frame.height, 540)
@@ -129,7 +129,7 @@
             try drag(song, to: dropBar("S"))
             checkCounts("6/24", songs: 5)
             checkValue(song, "Disc 1, track 5, S")
-            XCTAssertTrue(grade("B").isSelected)
+            XCTAssertTrue(score("B").isSelected)
             captureDesk("Minimum after offscreen drop")
             tracks.scroll(byDeltaX: 0, deltaY: 5000)
             XCTAssertTrue(band("S").wait(for: \.isHittable, toEqual: true, timeout: 3))
@@ -137,7 +137,7 @@
             captureDesk("Minimum appended to S")
         }
 
-        func testShortDragInsideLastTrackDoesNotGradeOrOpenPicker() throws {
+        func testShortDragInsideLastTrackDoesNotScoreOrOpenPicker() throws {
             selectLongAlbum()
             let last = track(12, disc: 2, named: "Terminal Violet")
             tracks.scroll(byDeltaX: 0, deltaY: -5000)
@@ -149,7 +149,7 @@
             let end = start.withOffset(CGVector(dx: 8, dy: 0))
             XCTAssertTrue(last.frame.contains(start.screenPoint))
             XCTAssertTrue(last.frame.contains(end.screenPoint))
-            XCTAssertLessThan(end.screenPoint.x, tracks.frame.minX + tracks.frame.width / CGFloat(grades.count))
+            XCTAssertLessThan(end.screenPoint.x, tracks.frame.minX + tracks.frame.width / CGFloat(scores.count))
             drag(from: start, to: end)
             checkCounts("5/24", songs: 4)
             checkValue(last, "Disc 2, track 12, Unrated")
@@ -170,10 +170,10 @@
             checkCounts("6/24", songs: 5)
             checkValue(last, "Disc 2, track 12, A")
             checkOrder(band("A"), track(2), last, band("B"))
-            XCTAssertTrue(grade("B").isSelected)
+            XCTAssertTrue(score("B").isSelected)
         }
 
-        func testLongDragFromLastTrackIntoSameDropBarCellGradesS() {
+        func testLongDragFromLastTrackIntoSameDropBarCellScoresS() {
             selectLongAlbum()
             let last = track(12, disc: 2, named: "Terminal Violet")
             tracks.scroll(byDeltaX: 0, deltaY: -5000)
@@ -182,7 +182,7 @@
 
             // Travel 35 points down while staying within the first cell's horizontal bounds.
             let bottomLeft = tracks.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 1))
-            let cellWidth = tracks.frame.width / CGFloat(grades.count)
+            let cellWidth = tracks.frame.width / CGFloat(scores.count)
             let start = bottomLeft.withOffset(CGVector(dx: 12, dy: -42))
             let end = bottomLeft.withOffset(CGVector(dx: cellWidth / 2, dy: -7))
             XCTAssertTrue(last.frame.contains(start.screenPoint))
@@ -191,7 +191,7 @@
             checkValue(last, "Disc 2, track 12, S")
             checkCounts("6/24", songs: 5)
             checkOrder(band("S"), track(1), track(1, disc: 2), last, band("A"))
-            XCTAssertTrue(grade("B").isSelected)
+            XCTAssertTrue(score("B").isSelected)
         }
 
         func testOptionArrowsMoveOnlyTheFocusedOccurrenceWithinItsTier() {
@@ -229,7 +229,7 @@
             move(.upArrow, to: 1)
             checkOrder(band("S"), first, second, third, band("A"))
             checkCounts("5/24", songs: 4)
-            XCTAssertTrue(grade("B").isSelected)
+            XCTAssertTrue(score("B").isSelected)
         }
 
         private func captureDesk(_ name: String) {
@@ -246,8 +246,8 @@
 
         private func dropBar(_ name: String) throws -> XCUICoordinate {
             // The six targets appear only after mouse-down. Aim relative to the visible pane.
-            let index = try XCTUnwrap(grades.firstIndex(of: name))
-            let center = (CGFloat(index) + 0.5) / CGFloat(grades.count)
+            let index = try XCTUnwrap(scores.firstIndex(of: name))
+            let center = (CGFloat(index) + 0.5) / CGFloat(scores.count)
             return tracks.coordinate(withNormalizedOffset: CGVector(dx: center, dy: 1))
                 .withOffset(CGVector(dx: 0, dy: -20))
         }
@@ -266,7 +266,7 @@
         }
 
         private func reorder(_ song: XCUIElement, over anchor: XCUIElement, at height: CGFloat) {
-            // These adjacent single-line rows swap places without a grade or count change.
+            // These adjacent single-line rows swap places without a score or count change.
             let center = anchor.frame.midY
             drag(song, to: point(anchor, at: height))
             XCTAssertTrue(song.wait(for: \.frame.midY, toEqual: center, timeout: 3))

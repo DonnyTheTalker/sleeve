@@ -20,7 +20,7 @@ final class ArtistsLayoutTests: XCTestCase {
         let sizes = [CGSize(width: 360, height: 320), CGSize(width: 900, height: 600),
                      CGSize(width: 1440, height: 900)]
         try render(grid, named: "Saved artists", sizes: sizes) { bitmap in
-            XCTAssertTrue(self.containsGrade(bitmap), "The first graded album should be visible without scrolling")
+            XCTAssertTrue(self.containsScore(bitmap), "The first scored album should be visible without scrolling")
         }
     }
 
@@ -35,7 +35,7 @@ final class ArtistsLayoutTests: XCTestCase {
         }
         let sizes = [CGSize(width: 360, height: 320), CGSize(width: 900, height: 600)]
         try render(sheet, named: "Manual album", sizes: sizes) { bitmap in
-            XCTAssertFalse(self.containsGrade(bitmap), "The artist's grade should be hidden behind the editor")
+            XCTAssertFalse(self.containsScore(bitmap), "The artist's score should be hidden behind the editor")
         }
     }
 
@@ -46,33 +46,33 @@ final class ArtistsLayoutTests: XCTestCase {
 
         func album(
             _ artist: StoredAlbum.Artist, _ title: String, _ year: Int?,
-            grade: Grade? = nil, progress: (rated: Int, total: Int) = (0, 3)
+            score: Score? = nil, progress: (rated: Int, total: Int) = (0, 3)
         ) -> AlbumStore.Summary {
             AlbumStore.Summary(id: UUID(), title: title, year: year, credits: [artist],
-                               grade: grade, ratedCount: progress.rated, trackCount: progress.total)
+                               score: score, ratedCount: progress.rated, trackCount: progress.total)
         }
 
         let arc = artist("Arc Light and the Midnight Orchestra from the Northern Coast")
         let brass = artist("Brass")
-        let title = "A Very Long Album Title That Must Leave Room for the Year and Grade"
-        let summaries = [album(arc, title, 1990, grade: .tierS, progress: (1, 3)),
+        let title = "A Very Long Album Title That Must Leave Room for the Year and Score"
+        let summaries = [album(arc, title, 1990, score: .tierS, progress: (1, 3)),
                          album(arc, "Low Tide", 1991, progress: (1, 3)),
                          album(arc, "Lines", 1992),
-                         album(arc, "Glass", 1993, grade: .tierB),
+                         album(arc, "Glass", 1993, score: .tierB),
                          album(arc, "Crossfade", 1994, progress: (3, 3)),
-                         album(arc, "B Side", 1995, grade: .tierC),
+                         album(arc, "B Side", 1995, score: .tierC),
                          album(arc, "After Hours", nil, progress: (2, 3)),
-                         album(brass, "Signal", 2011, grade: .tierA),
+                         album(brass, "Signal", 2011, score: .tierA),
                          album(brass, "Shore", nil, progress: (0, 0)),
                          album(artist("City Index"), "Line Break", nil, progress: (5, 6)),
-                         album(artist("Drift Lines"), "Third Wave", 2007, grade: .tierC),
+                         album(artist("Drift Lines"), "Third Wave", 2007, score: .tierC),
                          album(artist("Echo Field"), "Mirror", 2012, progress: (1, 4)),
-                         album(artist("Frame"), "Soft Cut", 2021, grade: .tierD)]
+                         album(artist("Frame"), "Soft Cut", 2021, score: .tierD)]
         return LibraryArtist.grouped(summaries)
     }
 
     @MainActor
-    private func containsGrade(_ bitmap: NSBitmapImageRep) -> Bool {
+    private func containsScore(_ bitmap: NSBitmapImageRep) -> Bool {
         // Only the first album has a red S.
         for row in stride(from: 0, to: bitmap.pixelsHigh, by: 3) {
             for column in stride(from: 0, to: bitmap.pixelsWide, by: 3) {

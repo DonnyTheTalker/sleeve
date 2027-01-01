@@ -43,11 +43,11 @@
             let ratings = RatingStore(writer: queue)
             let second = albums[1]
             let date = Date()
-            try await ratings.setAlbumGrade(.tierB, albumID: second.id, at: date)
-            let grades: [Grade] = [.tierS, .tierA, .tierB, .tierD]
-            for (track, grade) in zip(second.edition.tracks, grades) {
-                try await ratings.setRecordingGrade(
-                    grade, recordingID: track.recording.id, albumID: second.id, at: date
+            try await ratings.setAlbumScore(.tierB, albumID: second.id, at: date)
+            let scores: [Score] = [.tierS, .tierA, .tierB, .tierD]
+            for (track, score) in zip(second.edition.tracks, scores) {
+                try await ratings.setRecordingScore(
+                    score, recordingID: track.recording.id, albumID: second.id, at: date
                 )
             }
             model = await AlbumWorkspaceModel(albums: albums, ratings: ratings)

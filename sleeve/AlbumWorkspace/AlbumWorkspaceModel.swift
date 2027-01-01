@@ -5,17 +5,17 @@ struct TrackDropSource: Equatable {
     let albumID: UUID
     let sessionID: UUID
     let track: StoredAlbum.Track
-    let grade: Grade?
+    let score: Score?
 }
 
 enum TrackDropTarget: Equatable {
-    case tier(Grade?)
-    case before(Grade, AlbumRating.Position)
-    case after(Grade, AlbumRating.Position)
+    case tier(Score?)
+    case before(Score, AlbumRating.Position)
+    case after(Score, AlbumRating.Position)
 }
 
 struct AlbumTrackSection {
-    let grade: Grade?
+    let score: Score?
     let tracks: [StoredAlbum.Track]
 }
 
@@ -34,7 +34,7 @@ final class AlbumWorkspaceModel {
     private enum SaveTarget: Hashable {
         case album(sessionID: UUID)
         case track(sessionID: UUID, recordingID: UUID)
-        case order(sessionID: UUID, grade: Grade)
+        case order(sessionID: UUID, score: Score)
     }
 
     private let ratings: RatingStore
@@ -52,7 +52,7 @@ final class AlbumWorkspaceModel {
     }
 
     var album: StoredAlbum { albums[selectedIndex] }
-    var grade: Grade? { rating(at: selectedIndex)?.grade }
+    var score: Score? { rating(at: selectedIndex)?.score }
     var isBusy: Bool { pending != nil }
     var ratedCount: Int { ratedCount(at: selectedIndex) }
 
@@ -60,17 +60,17 @@ final class AlbumWorkspaceModel {
         if loadFailed { return "Could not load ratings." }
         if failedSaves.count > 1 { return "Could not save some changes." }
         switch failedSaves.first {
-        case .album: return "Could not save the album grade."
-        case .track: return "Could not save the track grade."
+        case .album: return "Could not save the album score."
+        case .track: return "Could not save the track score."
         case .order: return "Could not save the track order."
         case nil: return nil
         }
     }
 
     var sections: [AlbumTrackSection] {
-        let grades: [Grade?] = [.tierS, .tierA, .tierB, .tierC, .tierD, nil]
+        let scores: [Score?] = [.tierS, .tierA, .tierB, .tierC, .tierD, nil]
         let tracks = snapshots[selectedIndex]?.tracks
-        return grades.map { AlbumTrackSection(grade: $0, tracks: tracks?[$0] ?? []) }
+        return scores.map { AlbumTrackSection(score: $0, tracks: tracks?[$0] ?? []) }
     }
 
     func rating(at index: Int) -> AlbumRating? {
@@ -99,18 +99,18 @@ final class AlbumWorkspaceModel {
         }
     }
 
-    func setGrade(_ grade: Grade?) async {
-        await submitGrade(grade)?.value
+    func setScore(_ score: Score?) async {
+        await submitScore(score)?.value
     }
 
     @discardableResult
-    func submitGrade(_ grade: Grade?) -> Task<Void, Never>? {
+    func submitScore(_ score: Score?) -> Task<Void, Never>? {
         let index = selectedIndex
         return save { [self] in
             guard let rating = rating(at: index) else { return nil }
             let target = SaveTarget.album(sessionID: rating.sessionID)
             do {
-                try await ratings.setAlbumGrade(grade, albumID: albums[index].id, at: .now)
+                try await ratings.setAlbumScore(score, albumID: albums[index].id, at: .now)
             } catch {
                 return target
             }
@@ -119,17 +119,17 @@ final class AlbumWorkspaceModel {
         }
     }
 
-    func setTrackGrade(_ grade: Grade?, for track: StoredAlbum.Track, albumID: UUID) async {
-        await submitTrackGrade(grade, for: track, albumID: albumID)?.value
+    func setTrackScore(_ score: Score?, for track: StoredAlbum.Track, albumID: UUID) async {
+        await submitTrackScore(score, for: track, albumID: albumID)?.value
     }
 
     @discardableResult
-    func submitTrackGrade(_ grade: Grade?, for track: StoredAlbum.Track, albumID: UUID) -> Task<Void, Never>? {
+    func submitTrackScore(_ score: Score?, for track: StoredAlbum.Track, albumID: UUID) -> Task<Void, Never>? {
         let index = selectedIndex
         guard album.id == albumID, let source = dropSource(for: track) else { return nil }
         return save { [self] in
             guard rating(at: index)?.sessionID == source.sessionID else { return nil }
-            return await saveGrade(grade, for: source)
+            return await saveScore(score, for: source)
         }
     }
 
@@ -137,7 +137,7 @@ final class AlbumWorkspaceModel {
         guard let snapshot = snapshots[selectedIndex],
               let section = snapshot.tracks.first(where: { $0.value.contains(track) }) else { return nil }
         return TrackDropSource(albumID: album.id, sessionID: snapshot.rating.sessionID,
-                               track: track, grade: section.key)
+                               track: track, score: section.key)
     }
 
     func drop(_ source: TrackDropSource, on target: TrackDropTarget) async {
@@ -151,12 +151,12 @@ final class AlbumWorkspaceModel {
             // A preceding save may have moved either row or shifted the insertion gap.
             guard let edit = resolve(source, on: target), let expected = rating(at: selectedIndex) else { return nil }
             switch edit {
-            case let .grade(grade, insertionIndex):
-                return await saveGrade(grade, for: source, insertionIndex: insertionIndex, expected: expected)
-            case let .order(grade, positions):
-                let save = SaveTarget.order(sessionID: source.sessionID, grade: grade)
+            case let .score(score, insertionIndex):
+                return await saveScore(score, for: source, insertionIndex: insertionIndex, expected: expected)
+            case let .order(score, positions):
+                let save = SaveTarget.order(sessionID: source.sessionID, score: score)
                 do {
-                    try await ratings.setOrder(positions, for: grade, albumID: source.albumID, expected: expected)
+                    try await ratings.setOrder(positions, for: score, albumID: source.albumID, expected: expected)
                 } catch is RatingStore.StaleRating {
                     await refresh()
                     return nil
@@ -170,31 +170,31 @@ final class AlbumWorkspaceModel {
     }
 
     private enum TrackEdit {
-        case grade(Grade?, insertionIndex: Int?)
-        case order(Grade, [AlbumRating.Position])
+        case score(Score?, insertionIndex: Int?)
+        case order(Score, [AlbumRating.Position])
     }
 
     private func resolve(_ source: TrackDropSource, on target: TrackDropTarget) -> TrackEdit? {
         guard dropSource(for: source.track) == source else { return nil }
         switch target {
-        case let .tier(grade):
-            return grade == source.grade ? nil : .grade(grade, insertionIndex: nil)
-        case let .before(grade, anchor), let .after(grade, anchor):
-            guard var positions = snapshots[selectedIndex]?.tracks[grade]?.map(\.slot),
+        case let .tier(score):
+            return score == source.score ? nil : .score(score, insertionIndex: nil)
+        case let .before(score, anchor), let .after(score, anchor):
+            guard var positions = snapshots[selectedIndex]?.tracks[score]?.map(\.slot),
                   let row = positions.firstIndex(of: anchor) else { return nil }
-            let gap = target == .before(grade, anchor) ? row : row + 1
-            guard grade == source.grade else { return .grade(grade, insertionIndex: gap) }
+            let gap = target == .before(score, anchor) ? row : row + 1
+            guard score == source.score else { return .score(score, insertionIndex: gap) }
             guard let from = positions.firstIndex(of: source.track.slot) else { return nil }
             let destination = from < gap ? gap - 1 : gap
             guard from != destination else { return nil }
             positions.remove(at: from)
             positions.insert(source.track.slot, at: destination)
-            return .order(grade, positions)
+            return .order(score, positions)
         }
     }
 
-    private func saveGrade(
-        _ grade: Grade?,
+    private func saveScore(
+        _ score: Score?,
         for source: TrackDropSource,
         insertionIndex: Int? = nil,
         expected: AlbumRating? = nil
@@ -202,7 +202,7 @@ final class AlbumWorkspaceModel {
         let recordingID = source.track.recording.id
         let target = SaveTarget.track(sessionID: source.sessionID, recordingID: recordingID)
         do {
-            try await ratings.setRecordingGrade(grade, recordingID: recordingID, albumID: source.albumID,
+            try await ratings.setRecordingScore(score, recordingID: recordingID, albumID: source.albumID,
                                                 insertionIndex: insertionIndex, expected: expected, at: .now)
         } catch is RatingStore.StaleRating {
             await refresh()
@@ -252,14 +252,14 @@ final class AlbumWorkspaceModel {
             loadFailed = true
         }
         let tracks = snapshots.values.lazy.flatMap(\.rating.tracks)
-        ratedSongCount = Set(tracks.filter { $0.grade != nil }.map(\.recordingID)).count
+        ratedSongCount = Set(tracks.filter { $0.score != nil }.map(\.recordingID)).count
     }
 
     private enum Failure: Error { case inconsistentRating }
 
     private struct Snapshot {
         let rating: AlbumRating
-        let tracks: [Grade?: [StoredAlbum.Track]]
+        let tracks: [Score?: [StoredAlbum.Track]]
 
         init(album: StoredAlbum, rating: AlbumRating?) throws {
             guard let rating else { throw Failure.inconsistentRating }
@@ -267,13 +267,13 @@ final class AlbumWorkspaceModel {
             for track in album.edition.tracks {
                 guard positions.updateValue(track, forKey: track.slot) == nil else { throw Failure.inconsistentRating }
             }
-            var grouped: [Grade?: [StoredAlbum.Track]] = [:]
+            var grouped: [Score?: [StoredAlbum.Track]] = [:]
             for slot in rating.tracks {
                 let position = AlbumRating.Position(disc: slot.disc, position: slot.position)
                 guard let track = positions.removeValue(forKey: position), track.recording.id == slot.recordingID else {
                     throw Failure.inconsistentRating
                 }
-                grouped[slot.grade, default: []].append(track)
+                grouped[slot.score, default: []].append(track)
             }
             guard positions.isEmpty else { throw Failure.inconsistentRating }
             self.rating = rating

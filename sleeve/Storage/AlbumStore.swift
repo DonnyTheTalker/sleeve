@@ -13,7 +13,7 @@ struct AlbumStore: Sendable {
         let title: String
         let year: Int?
         let credits: [StoredAlbum.Artist]
-        let grade: Grade?
+        let score: Score?
         let ratedCount: Int
         let trackCount: Int
     }
@@ -106,7 +106,7 @@ struct AlbumStore: Sendable {
             guard let artists = credits[id] else { throw StoreError.incompleteAlbum }
             return try Summary(
                 id: id, title: row.decode(forColumn: "title"), year: row.decode(forColumn: "year"),
-                credits: artists, grade: row.decode(forColumn: "grade"),
+                credits: artists, score: row.decode(forColumn: "grade"),
                 ratedCount: row.decode(forColumn: "rated_count"), trackCount: row.decode(forColumn: "track_count")
             )
         }

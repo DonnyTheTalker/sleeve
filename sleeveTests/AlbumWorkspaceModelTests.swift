@@ -66,7 +66,7 @@ final class AlbumWorkspaceModelTests {
     func sectionsPreserveManualOrderAndCountSharedOccurrencesByPosition() async throws {
         let tracks = second.edition.tracks
         for track in tracks.prefix(2) {
-            try await store.setRecordingGrade(.tierB, recordingID: track.recording.id, at: .now)
+            try await store.setRecordingScore(.tierB, recordingID: track.recording.id, at: .now)
         }
         try await store.setOrder([.init(disc: 2, position: 1), .init(disc: 1, position: 2),
                                   .init(disc: 1, position: 1)], for: .tierB, albumID: second.id)
@@ -75,7 +75,7 @@ final class AlbumWorkspaceModelTests {
         await model.load()
         #expect(model.selectedIndex == 0)
         #expect(model.album == first)
-        #expect(model.grade == nil)
+        #expect(model.score == nil)
         #expect(model.ratedSongCount == 2)
         #expect(model.ratedCount(at: 0) == 1)
         #expect(model.ratedCount(at: 1) == 3)
@@ -83,53 +83,53 @@ final class AlbumWorkspaceModelTests {
         #expect(model.rating(at: 1) == before)
         await model.select(1)
         #expect(model.album == second)
-        #expect(model.grade == nil)
+        #expect(model.score == nil)
         #expect(model.ratedCount == 3)
-        #expect(model.sections.map(\.grade) == [.tierS, .tierA, .tierB, .tierC, .tierD, nil])
+        #expect(model.sections.map(\.score) == [.tierS, .tierA, .tierB, .tierC, .tierD, nil])
         let manual = [tracks[3], tracks[1], tracks[0]]
         #expect(model.sections.map(\.tracks) == [[], [], manual, [], [], [tracks[2], tracks[4]]])
         #expect(try await store.rating(for: second.id) == before)
 
-        await model.setGrade(.tierA)
+        await model.setScore(.tierA)
         #expect(model.ratedSongCount == 2)
         #expect(model.rating(at: 1)?.tracks == before?.tracks)
         #expect(try await store.rating(for: second.id)?.tracks == before?.tracks)
-        try await store.setRecordingGrade(nil, recordingID: tracks[0].recording.id, at: .now)
+        try await store.setRecordingScore(nil, recordingID: tracks[0].recording.id, at: .now)
         await model.load()
-        #expect(model.grade == .tierA)
+        #expect(model.score == .tierA)
         #expect(model.ratedSongCount == 1)
         #expect(model.ratedCount(at: 0) == 0)
         #expect(model.ratedCount(at: 1) == 1)
         #expect(model.ratedCount == 1)
         #expect(model.sections.last?.tracks == [tracks[0], tracks[2], tracks[3], tracks[4]])
-        #expect(model.rating(at: 0)?.tracks.allSatisfy { $0.grade == nil } == true)
+        #expect(model.rating(at: 0)?.tracks.allSatisfy { $0.score == nil } == true)
     }
 
     @Test
-    func setChangeAndClearSurviveReopenWithoutGradingAnyTracks() async throws {
+    func setChangeAndClearSurviveReopenWithoutScoringAnyTracks() async throws {
         await model.load()
         let other = try await store.rating(for: second.id)
-        #expect(model.grade == nil)
+        #expect(model.score == nil)
         #expect(model.sections.last?.tracks == first.edition.tracks)
-        for grade in [Grade.tierA, .tierD, nil] {
-            await model.setGrade(grade)
+        for score in [Score.tierA, .tierD, nil] {
+            await model.setScore(score)
             let saved = try #require(try await store.rating(for: first.id))
-            #expect(saved.grade == grade)
+            #expect(saved.score == score)
             #expect(saved.startedAt != nil)
-            #expect(model.grade == grade)
+            #expect(model.score == score)
             #expect(model.rating(at: 0) == saved)
             #expect(model.ratedCount == 0)
             #expect(model.sections.last?.tracks == first.edition.tracks)
             #expect(model.errorMessage == nil)
             await model.select(1)
-            #expect(model.grade == nil)
+            #expect(model.score == nil)
             #expect(model.rating(at: 1) == other)
             await model.select(0)
-            #expect(model.grade == grade)
+            #expect(model.score == score)
 
             try await reopen()
             #expect(model.rating(at: 0) == saved)
-            #expect(model.grade == grade)
+            #expect(model.score == score)
         }
     }
 
@@ -156,14 +156,14 @@ final class AlbumWorkspaceModelTests {
     @Test
     func switchingDuringSaveKeepsEachRequestOnItsOriginalAlbum() async throws {
         await model.load()
-        await startSave { [model] in await model.setGrade(.tierS) }
+        await startSave { [model] in await model.setScore(.tierS) }
         await model.select(1)
-        await model.setGrade(.tierC)
+        await model.setScore(.tierC)
         #expect(model.selectedIndex == 1)
-        #expect(model.grade == .tierC)
-        #expect(model.rating(at: 0)?.grade == .tierS)
-        #expect(try await store.rating(for: first.id)?.grade == .tierS)
-        #expect(try await store.rating(for: second.id)?.grade == .tierC)
+        #expect(model.score == .tierC)
+        #expect(model.rating(at: 0)?.score == .tierS)
+        #expect(try await store.rating(for: first.id)?.score == .tierS)
+        #expect(try await store.rating(for: second.id)?.score == .tierC)
         #expect(!model.isBusy)
     }
 
@@ -177,12 +177,12 @@ final class AlbumWorkspaceModelTests {
     }
 
     @Test
-    func failedSaveKeepsConfirmedGradeAndAllowsRetry() async throws {
+    func failedSaveKeepsConfirmedScoreAndAllowsRetry() async throws {
         await model.load()
-        await model.setGrade(.tierB)
+        await model.setScore(.tierB)
         let before = try #require(model.rating(at: 0))
         try await failHistoryInsert()
-        await model.setGrade(nil)
+        await model.setScore(nil)
         let message = try #require(model.errorMessage)
         #expect(!message.contains("internal detail"))
         #expect(!model.isBusy)
@@ -190,9 +190,9 @@ final class AlbumWorkspaceModelTests {
         #expect(try await store.rating(for: first.id) == before)
 
         try await queue.write { try $0.execute(sql: "DROP TRIGGER fail_history") }
-        await model.setGrade(nil)
+        await model.setScore(nil)
         #expect(model.errorMessage == nil)
-        #expect(model.grade == nil)
+        #expect(model.score == nil)
         #expect(try await store.rating(for: first.id) == model.rating(at: 0))
     }
 
@@ -213,10 +213,10 @@ final class AlbumWorkspaceModelTests {
 
     @Test
     func mismatchedRecordingRejectsTheWholeRefreshAndRecovers() async throws {
-        try await store.setRecordingGrade(.tierB, recordingID: first.edition.tracks[1].recording.id, at: .now)
+        try await store.setRecordingScore(.tierB, recordingID: first.edition.tracks[1].recording.id, at: .now)
         await model.load()
         #expect(model.ratedSongCount == 1)
-        await model.setGrade(.tierA)
+        await model.setScore(.tierA)
         let edition = second.edition
         func replaceRecording(with track: StoredAlbum.Track) async throws {
             try await queue.write { database in
@@ -232,14 +232,14 @@ final class AlbumWorkspaceModelTests {
         #expect(model.rating(at: 0) == nil)
         #expect(model.rating(at: 1) == nil)
         #expect(model.ratedSongCount == 0)
-        await model.setGrade(.tierC)
-        #expect(try await store.rating(for: first.id)?.grade == .tierA)
+        await model.setScore(.tierC)
+        #expect(try await store.rating(for: first.id)?.score == .tierA)
 
         try await replaceRecording(with: edition.tracks[0])
         await model.load()
         #expect(model.errorMessage == nil)
         #expect(model.ratedSongCount == 1)
-        #expect(model.grade == .tierA)
+        #expect(model.score == .tierA)
         await model.select(1)
         #expect(model.sections.last?.tracks == edition.tracks)
     }
@@ -247,10 +247,10 @@ final class AlbumWorkspaceModelTests {
 
 extension AlbumWorkspaceModelTests {
     @Test
-    func gradingEitherOccurrenceUpdatesBothAlbumsButStartsOnlyTheSelectedSession() async throws {
+    func scoringEitherOccurrenceUpdatesBothAlbumsButStartsOnlyTheSelectedSession() async throws {
         let tracks = second.edition.tracks
         await model.select(1)
-        await model.setTrackGrade(.tierS, for: tracks[3], albumID: second.id)
+        await model.setTrackScore(.tierS, for: tracks[3], albumID: second.id)
 
         #expect(model.errorMessage == nil)
         #expect(model.ratedCount(at: 0) == 1)
@@ -258,55 +258,55 @@ extension AlbumWorkspaceModelTests {
         #expect(model.ratedSongCount == 1)
         #expect(model.sections.first?.tracks == [tracks[0], tracks[3]])
         #expect(model.sections.last?.tracks == [tracks[1], tracks[2], tracks[4]])
-        #expect(model.rating(at: 0)?.tracks.map(\.grade) == [.tierS, nil])
+        #expect(model.rating(at: 0)?.tracks.map(\.score) == [.tierS, nil])
         #expect(model.rating(at: 0)?.startedAt == nil)
         #expect(model.rating(at: 1)?.startedAt != nil)
-        #expect(model.grade == nil)
+        #expect(model.score == nil)
         #expect(try await store.rating(for: first.id) == model.rating(at: 0))
         #expect(try await store.rating(for: second.id) == model.rating(at: 1))
 
         await model.select(0)
-        await model.setTrackGrade(.tierS, for: first.edition.tracks[0], albumID: first.id)
+        await model.setTrackScore(.tierS, for: first.edition.tracks[0], albumID: first.id)
         #expect(model.rating(at: 0)?.startedAt == nil)
         #expect(try await store.rating(for: first.id)?.startedAt == nil)
     }
 
     @Test
-    func regradingAppendsBothOccurrencesAndClearingRestoresDiscOrderAcrossReopens() async throws {
+    func rescoringAppendsBothOccurrencesAndClearingRestoresDiscOrderAcrossReopens() async throws {
         let tracks = second.edition.tracks
         let earlier = Date(timeIntervalSince1970: 1_700_000_000)
-        try await store.setAlbumGrade(.tierD, albumID: first.id, at: earlier)
+        try await store.setAlbumScore(.tierD, albumID: first.id, at: earlier)
         await model.select(1)
-        await model.setGrade(.tierA)
+        await model.setScore(.tierA)
         let started = try #require(model.rating(at: 1)?.startedAt)
 
-        await model.setTrackGrade(.tierB, for: tracks[3], albumID: second.id)
-        await model.setTrackGrade(.tierS, for: tracks[4], albumID: second.id)
-        await model.setTrackGrade(.tierS, for: tracks[1], albumID: second.id)
+        await model.setTrackScore(.tierB, for: tracks[3], albumID: second.id)
+        await model.setTrackScore(.tierS, for: tracks[4], albumID: second.id)
+        await model.setTrackScore(.tierS, for: tracks[1], albumID: second.id)
         #expect(model.sections[2].tracks == [tracks[0], tracks[3]])
-        await model.setTrackGrade(.tierS, for: tracks[0], albumID: second.id)
+        await model.setTrackScore(.tierS, for: tracks[0], albumID: second.id)
         let ordered = [tracks[4], tracks[1], tracks[0], tracks[3]]
         #expect(model.sections.map(\.tracks) == [ordered, [], [], [], [], [tracks[2]]])
         #expect(model.ratedCount == 4)
         #expect(model.ratedSongCount == 3)
-        #expect(model.rating(at: 0)?.tracks.first?.grade == .tierS)
+        #expect(model.rating(at: 0)?.tracks.first?.score == .tierS)
 
         try await reopen()
         #expect(model.sections.first?.tracks == [first.edition.tracks[0]])
         await model.select(1)
         #expect(model.sections.first?.tracks == ordered)
-        await model.setTrackGrade(nil, for: tracks[3], albumID: second.id)
+        await model.setTrackScore(nil, for: tracks[3], albumID: second.id)
         let unrated = [tracks[0], tracks[2], tracks[3]]
         #expect(model.sections.map(\.tracks) == [[tracks[4], tracks[1]], [], [], [], [], unrated])
         #expect(model.ratedCount(at: 0) == 0)
         #expect(model.ratedCount(at: 1) == 2)
         #expect(model.ratedSongCount == 2)
         let cleared = try #require(model.rating(at: 1))
-        #expect(cleared.grade == .tierA)
+        #expect(cleared.score == .tierA)
         #expect(cleared.startedAt == started)
         try await reopen()
         #expect(model.sections.last?.tracks == first.edition.tracks)
-        #expect(model.grade == .tierD)
+        #expect(model.score == .tierD)
         #expect(model.rating(at: 0)?.startedAt == earlier)
         #expect(model.rating(at: 1) == cleared)
     }
@@ -314,11 +314,11 @@ extension AlbumWorkspaceModelTests {
     @Test
     func switchingDuringTrackSaveKeepsItsOriginAndRejectsLateActions() async throws {
         let shared = first.edition.tracks[0]
-        await model.setTrackGrade(.tierD, for: shared, albumID: first.id)
+        await model.setTrackScore(.tierD, for: shared, albumID: first.id)
         await model.load()
         #expect(model.ratedSongCount == 0)
         await startSave { [model, first] in
-            await model.setTrackGrade(.tierC, for: shared, albumID: first.id)
+            await model.setTrackScore(.tierC, for: shared, albumID: first.id)
         }
         await model.select(1)
         #expect(model.album == second)
@@ -327,11 +327,11 @@ extension AlbumWorkspaceModelTests {
         let linked = try #require(model.rating(at: 1))
         #expect(original.startedAt != nil)
         #expect(linked.startedAt == nil)
-        #expect(linked.tracks.map(\.grade) == [.tierC, .tierC, nil, nil, nil])
+        #expect(linked.tracks.map(\.score) == [.tierC, .tierC, nil, nil, nil])
 
-        await model.setTrackGrade(nil, for: shared, albumID: first.id)
+        await model.setTrackScore(nil, for: shared, albumID: first.id)
         let misplaced = StoredAlbum.Track(disc: 1, position: 2, recording: shared.recording)
-        await model.setTrackGrade(.tierA, for: misplaced, albumID: second.id)
+        await model.setTrackScore(.tierA, for: misplaced, albumID: second.id)
         #expect(model.errorMessage == nil)
         #expect(model.rating(at: 0) == original)
         #expect(model.rating(at: 1) == linked)
@@ -340,7 +340,7 @@ extension AlbumWorkspaceModelTests {
     }
 
     @Test(arguments: [false, true])
-    func unrelatedQueuedSaveKeepsTrackFailureUntilRetry(gradingAlbum: Bool) async throws {
+    func unrelatedQueuedSaveKeepsTrackFailureUntilRetry(scoringAlbum: Bool) async throws {
         await model.load()
         let tracks = first.edition.tracks
         try await queue.write { database in
@@ -350,36 +350,36 @@ extension AlbumWorkspaceModelTests {
             """)
         }
         await startSave { [model, first] in
-            await model.setTrackGrade(.tierS, for: tracks[0], albumID: first.id)
+            await model.setTrackScore(.tierS, for: tracks[0], albumID: first.id)
         }
-        if gradingAlbum {
-            await model.setGrade(.tierA)
-            #expect(model.grade == .tierA)
+        if scoringAlbum {
+            await model.setScore(.tierA)
+            #expect(model.score == .tierA)
         } else {
-            await model.setTrackGrade(.tierA, for: tracks[1], albumID: first.id)
+            await model.setTrackScore(.tierA, for: tracks[1], albumID: first.id)
             #expect(model.sections[1].tracks == [tracks[1]])
         }
         #expect(!model.isBusy)
-        #expect(model.errorMessage == "Could not save the track grade.")
-        #expect(try await store.grade(for: tracks[0].recording.id) == nil)
+        #expect(model.errorMessage == "Could not save the track score.")
+        #expect(try await store.score(for: tracks[0].recording.id) == nil)
         #expect(try await store.rating(for: first.id) == model.rating(at: 0))
 
         try await queue.write { try $0.execute(sql: "DROP TRIGGER fail_history") }
-        await model.setTrackGrade(.tierS, for: tracks[0], albumID: first.id)
+        await model.setTrackScore(.tierS, for: tracks[0], albumID: first.id)
         #expect(model.errorMessage == nil)
-        #expect(try await store.grade(for: tracks[0].recording.id) == .tierS)
+        #expect(try await store.score(for: tracks[0].recording.id) == .tierS)
     }
 
     @Test
     func failedTrackSaveRollsBackBothAlbumsAndAllowsRetry() async throws {
         let shared = first.edition.tracks[0]
-        try await store.setRecordingGrade(.tierB, recordingID: shared.recording.id, at: .now)
+        try await store.setRecordingScore(.tierB, recordingID: shared.recording.id, at: .now)
         await model.load()
         let original = try #require(model.rating(at: 0))
         let linked = try #require(model.rating(at: 1))
         try await failHistoryInsert()
-        await model.setTrackGrade(nil, for: shared, albumID: first.id)
-        #expect(model.errorMessage == "Could not save the track grade.")
+        await model.setTrackScore(nil, for: shared, albumID: first.id)
+        #expect(model.errorMessage == "Could not save the track score.")
         #expect(!model.isBusy)
         #expect(model.rating(at: 0) == original)
         #expect(model.rating(at: 1) == linked)
@@ -388,7 +388,7 @@ extension AlbumWorkspaceModelTests {
         #expect(try await store.rating(for: second.id) == linked)
 
         try await queue.write { try $0.execute(sql: "DROP TRIGGER fail_history") }
-        await model.setTrackGrade(nil, for: shared, albumID: first.id)
+        await model.setTrackScore(nil, for: shared, albumID: first.id)
         #expect(model.errorMessage == nil)
         #expect(model.ratedSongCount == 0)
         #expect(model.rating(at: 0)?.startedAt != nil)

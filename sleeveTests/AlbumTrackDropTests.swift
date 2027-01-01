@@ -79,10 +79,10 @@ final class AlbumTrackDropTests {
     }
 
     @Test
-    func reorderingMovesOneOccurrenceToEitherBoundaryWithoutGrading() async throws {
+    func reorderingMovesOneOccurrenceToEitherBoundaryWithoutScoring() async throws {
         let tracks = second.edition.tracks
         for track in tracks.prefix(3) {
-            try await store.setRecordingGrade(.tierS, recordingID: track.recording.id, at: .now)
+            try await store.setRecordingScore(.tierS, recordingID: track.recording.id, at: .now)
         }
         await model.select(1)
         let source = try #require(model.dropSource(for: tracks[0]))
@@ -124,7 +124,7 @@ final class AlbumTrackDropTests {
     func droppingBeforeARowInsertsBothOccurrencesAndRefreshesLinkedAlbums() async throws {
         let tracks = second.edition.tracks
         await model.select(1)
-        await model.setTrackGrade(.tierS, for: tracks[1], albumID: second.id)
+        await model.setTrackScore(.tierS, for: tracks[1], albumID: second.id)
         let source = try #require(model.dropSource(for: tracks[3]))
         await model.drop(source, on: .before(.tierS, .init(disc: 1, position: 2)))
         let order = [tracks[0], tracks[3], tracks[1]]
@@ -138,7 +138,7 @@ final class AlbumTrackDropTests {
     }
 
     @Test
-    func unloadedForeignStaleAndMisplacedSourcesCannotChangeGrades() async throws {
+    func unloadedForeignStaleAndMisplacedSourcesCannotChangeScores() async throws {
         let tracks = second.edition.tracks
         #expect(model.dropSource(for: tracks[0]) == nil)
         await model.load()
@@ -147,8 +147,8 @@ final class AlbumTrackDropTests {
         let current = try #require(model.dropSource(for: tracks[0]))
         let misplaced = StoredAlbum.Track(disc: 1, position: 2, recording: tracks[0].recording)
         #expect(model.dropSource(for: misplaced) == nil)
-        let stale = TrackDropSource(albumID: second.id, sessionID: UUID(), track: tracks[0], grade: nil)
-        let invalid = TrackDropSource(albumID: second.id, sessionID: current.sessionID, track: misplaced, grade: nil)
+        let stale = TrackDropSource(albumID: second.id, sessionID: UUID(), track: tracks[0], score: nil)
+        let invalid = TrackDropSource(albumID: second.id, sessionID: current.sessionID, track: misplaced, score: nil)
         for source in [foreign, stale, invalid] {
             await model.drop(source, on: .tier(.tierS))
         }
@@ -158,8 +158,8 @@ final class AlbumTrackDropTests {
         #expect(model.errorMessage == nil)
     }
 
-    @Test(arguments: [Grade.tierS, .tierC, nil])
-    func queuedDropRequiresValidSourceAndAnchorBeforeAndAfterSave(previous: Grade?) async throws {
+    @Test(arguments: [Score.tierS, .tierC, nil])
+    func queuedDropRequiresValidSourceAndAnchorBeforeAndAfterSave(previous: Score?) async throws {
         let tracks = second.edition.tracks
         await model.select(1)
         try await move(tracks[1], to: .tier(.tierS))
@@ -172,7 +172,7 @@ final class AlbumTrackDropTests {
             } onChange: {
                 started.resume()
             }
-            Task { await model.setTrackGrade(.tierC, for: moving, albumID: second.id) }
+            Task { await model.setTrackScore(.tierC, for: moving, albumID: second.id) }
         }
         #expect(model.isBusy)
         await model.drop(source, on: target)
@@ -206,13 +206,13 @@ final class AlbumTrackDropTests {
         #expect(model.rating(at: 1) == before)
         #expect(try await store.rating(for: second.id) == before)
         #expect(try await changeCount() == 1)
-        await model.setGrade(.tierA)
+        await model.setScore(.tierA)
         #expect(model.errorMessage == "Could not save the track order.")
         try await queue.write { try $0.execute(sql: "DROP TRIGGER fail_order") }
         try await move(tracks[0], to: destination)
         #expect(model.sections.first?.tracks == [tracks[3], tracks[0]])
         #expect(model.errorMessage == nil)
-        #expect(model.grade == .tierA)
+        #expect(model.score == .tierA)
         #expect(try await changeCount() == 2)
     }
 
@@ -226,7 +226,7 @@ final class AlbumTrackDropTests {
     }
 
     @Test
-    func failedAnchoredGradeRollsBackOrderAndSharedGradesBeforeRetry() async throws {
+    func failedAnchoredScoreRollsBackOrderAndSharedScoresBeforeRetry() async throws {
         let tracks = second.edition.tracks
         await model.select(1)
         try await move(tracks[1], to: .tier(.tierS))
@@ -236,7 +236,7 @@ final class AlbumTrackDropTests {
         let linked = model.rating(at: 0)
         try await failHistoryInsert()
         try await move(tracks[3], to: target)
-        #expect(model.errorMessage == "Could not save the track grade.")
+        #expect(model.errorMessage == "Could not save the track score.")
         #expect(model.rating(at: 1) == original)
         #expect(model.rating(at: 0) == linked)
         #expect(try await store.rating(for: second.id) == original)
@@ -297,30 +297,30 @@ extension AlbumTrackDropTests {
     }
 
     @Test(arguments: [false, true])
-    func savingGradeRefreshesExternalSharedGradeOnBothAlbums(gradingAlbum: Bool) async throws {
+    func savingScoreRefreshesExternalSharedScoreOnBothAlbums(scoringAlbum: Bool) async throws {
         let tracks = first.edition.tracks
         await model.load()
-        try await store.setRecordingGrade(.tierB, recordingID: tracks[0].recording.id, at: .now)
-        if gradingAlbum {
-            await model.setGrade(.tierA)
+        try await store.setRecordingScore(.tierB, recordingID: tracks[0].recording.id, at: .now)
+        if scoringAlbum {
+            await model.setScore(.tierA)
         } else {
-            await model.setTrackGrade(.tierS, for: tracks[1], albumID: first.id)
+            await model.setTrackScore(.tierS, for: tracks[1], albumID: first.id)
         }
         #expect(model.errorMessage == nil)
-        #expect(model.ratedCount == (gradingAlbum ? 1 : 2))
+        #expect(model.ratedCount == (scoringAlbum ? 1 : 2))
         #expect(model.ratedCount(at: 1) == 2)
-        #expect(model.ratedSongCount == (gradingAlbum ? 1 : 2))
+        #expect(model.ratedSongCount == (scoringAlbum ? 1 : 2))
         #expect(model.rating(at: 1)?.startedAt == nil)
         #expect(try await store.rating(for: first.id) == model.rating(at: 0))
         #expect(try await store.rating(for: second.id) == model.rating(at: 1))
     }
 
     @Test
-    func savingOrderRefreshesExternalGradeOnOtherAlbum() async throws {
+    func savingOrderRefreshesExternalScoreOnOtherAlbum() async throws {
         let tracks = second.edition.tracks
-        try await store.setRecordingGrade(.tierS, recordingID: tracks[0].recording.id, at: .now)
+        try await store.setRecordingScore(.tierS, recordingID: tracks[0].recording.id, at: .now)
         await model.select(1)
-        try await store.setRecordingGrade(.tierB, recordingID: first.edition.tracks[1].recording.id, at: .now)
+        try await store.setRecordingScore(.tierB, recordingID: first.edition.tracks[1].recording.id, at: .now)
         try await move(tracks[0], to: .after(.tierS, tracks[3].slot))
         #expect(model.sections.first?.tracks == [tracks[3], tracks[0]])
         #expect(model.ratedSongCount == 2)
@@ -329,30 +329,30 @@ extension AlbumTrackDropTests {
     }
 
     @Test
-    func staleDropRefreshesSharedGradesWithoutJournalingOrClearingAnUnrelatedFailure() async throws {
+    func staleDropRefreshesSharedScoresWithoutJournalingOrClearingAnUnrelatedFailure() async throws {
         let tracks = second.edition.tracks
         await model.select(1)
         try await failHistoryInsert()
-        await model.setGrade(.tierA)
+        await model.setScore(.tierA)
         try await queue.write { try $0.execute(sql: "DROP TRIGGER fail_history") }
         let source = try #require(model.dropSource(for: tracks[3]))
-        try await store.setRecordingGrade(.tierB, recordingID: source.track.recording.id, at: .now)
+        try await store.setRecordingScore(.tierB, recordingID: source.track.recording.id, at: .now)
         let updated = try await store.rating(for: second.id)
 
         await model.drop(source, on: .tier(.tierS))
         #expect(try await store.rating(for: second.id) == updated)
         #expect(model.rating(at: 1) == updated)
-        #expect(model.rating(at: 0)?.tracks.first?.grade == .tierB)
+        #expect(model.rating(at: 0)?.tracks.first?.score == .tierB)
         #expect(model.ratedCount(at: 0) == 1)
         #expect(model.ratedCount == 2)
         #expect(try await changeCount() == 1)
-        #expect(model.errorMessage == "Could not save the album grade.")
+        #expect(model.errorMessage == "Could not save the album score.")
 
         try await move(tracks[3], to: .tier(.tierS))
         #expect(model.sections.first?.tracks == [tracks[0], tracks[3]])
-        #expect(model.rating(at: 0)?.tracks.first?.grade == .tierS)
+        #expect(model.rating(at: 0)?.tracks.first?.score == .tierS)
         #expect(try await changeCount() == 2)
-        #expect(model.errorMessage == "Could not save the album grade.")
+        #expect(model.errorMessage == "Could not save the album score.")
     }
 
     @Test

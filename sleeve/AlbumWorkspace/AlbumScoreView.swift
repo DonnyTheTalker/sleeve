@@ -22,14 +22,14 @@ struct AlbumCover: View {
     }
 }
 
-struct GradeChip: View {
-    let grade: Grade?
+struct ScoreChip: View {
+    let score: Score?
     let size: CGFloat
     var active = true
     var width: CGFloat?
 
     var body: some View {
-        Text(grade?.rawValue ?? "?")
+        Text(score?.rawValue ?? "?")
             .font(.system(size: size == 23 ? 15 : 17, weight: .bold))
             .foregroundStyle(active ? Color(white: 0.1) : .white.opacity(0.73))
             .frame(width: width ?? size, height: size)
@@ -42,7 +42,7 @@ struct GradeChip: View {
     }
 
     private var tint: Color {
-        switch grade {
+        switch score {
         case .tierS: Color(red: 1.00, green: 0.61, blue: 0.61)
         case .tierA: Color(red: 1.00, green: 0.76, blue: 0.51)
         case .tierB: Color(red: 0.97, green: 0.85, blue: 0.50)
@@ -54,13 +54,13 @@ struct GradeChip: View {
 }
 
 @MainActor
-struct AlbumGradeView: View {
+struct AlbumScoreView: View {
     let model: AlbumWorkspaceModel
     let image: Image?
     let narrow: Bool
     let compact: Bool
 
-    @FocusState private var focusedGrade: String?
+    @FocusState private var focusedScore: String?
 
     var body: some View {
         if narrow {
@@ -110,36 +110,36 @@ struct AlbumGradeView: View {
 
     private var selector: some View {
         HStack(spacing: compact ? 4 : 6) {
-            Text("Album grade")
+            Text("Album score")
                 .font(.system(size: compact ? 13 : 15, weight: .semibold))
                 .fixedSize()
             Spacer(minLength: 0)
-            ForEach(model.sections, id: \.grade) { section in
-                gradeButton(section.grade)
+            ForEach(model.sections, id: \.score) { section in
+                scoreButton(section.score)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: model.album.id) { focusedGrade = nil }
+        .onChange(of: model.album.id) { focusedScore = nil }
     }
 
-    private func gradeButton(_ grade: Grade?) -> some View {
-        let value = grade?.rawValue ?? "?"
-        let selected = grade == model.grade
-        let label = grade == nil ? "Clear album grade" : "Album grade \(value)"
-        let setGrade: () -> Void = {
-            focusedGrade = value
-            model.submitGrade(grade)
+    private func scoreButton(_ score: Score?) -> some View {
+        let value = score?.rawValue ?? "?"
+        let selected = score == model.score
+        let label = score == nil ? "Clear album score" : "Album score \(value)"
+        let setScore: () -> Void = {
+            focusedScore = value
+            model.submitScore(score)
         }
-        return Button(action: setGrade) {
-            GradeChip(grade: grade, size: 33, active: selected, width: compact ? 32 : 36)
+        return Button(action: setScore) {
+            ScoreChip(score: score, size: 33, active: selected, width: compact ? 32 : 36)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focusable(interactions: .edit)
-        .focused($focusedGrade, equals: value)
+        .focused($focusedScore, equals: value)
         .focusEffectDisabled()
         .overlay {
-            if focusedGrade == value {
+            if focusedScore == value {
                 RoundedRectangle(cornerRadius: 7)
                     .stroke(.white, lineWidth: 2)
                     .padding(-1.5)
@@ -147,10 +147,10 @@ struct AlbumGradeView: View {
             }
         }
         .onKeyPress(.space, phases: .down) { _ in
-            setGrade()
+            setScore()
             return .handled
         }
-        .accessibilityIdentifier("album.grade.\(value)")
+        .accessibilityIdentifier("album.score.\(value)")
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(label)

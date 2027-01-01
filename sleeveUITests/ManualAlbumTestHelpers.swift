@@ -171,7 +171,7 @@
             enter("title", "echo")
             manualButton("manual.save").click()
             checkEcho(track: "low")
-            setAlbumGrade("A")
+            setAlbumScore("A")
             backToArtists()
             let first = window.buttons["echo"]
             XCTAssertTrue(first.waitForExistence(timeout: 10))

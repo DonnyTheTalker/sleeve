@@ -1,8 +1,8 @@
 import SwiftUI
 
 enum TrackBand {
-    static func color(_ grade: Grade?) -> Color {
-        switch grade {
+    static func color(_ score: Score?) -> Color {
+        switch score {
         case .tierS: Color(red: 0.82, green: 0.23, blue: 0.14)
         case .tierA: Color(red: 0.74, green: 0.35, blue: 0.03)
         case .tierB: Color(red: 0.13, green: 0.52, blue: 0.30)
@@ -15,13 +15,13 @@ enum TrackBand {
 
 struct TrackDropOverlay: View {
     let drag: TrackDrag
-    let grades: [Grade?]
+    let scores: [Score?]
     @Binding var position: ScrollPosition
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if drag.isInside, let source = drag.source, let scroll = drag.scroll {
-            let hit = drag.hit(at: drag.location, grades: grades)
+            let hit = drag.hit(at: drag.location, scores: scores)
             let size = scroll.containerSize
             let listHeight = size.height - drag.barHeight
             let direction = scrollDirection(listHeight: listHeight)
@@ -68,21 +68,21 @@ struct TrackDropOverlay: View {
 
     private func bar(_ hit: TrackDrag.Hit?) -> some View {
         HStack(spacing: 0) {
-            ForEach(grades, id: \.self) { grade in
-                let active = hit?.frame == nil && hit?.target == .tier(grade)
-                let value = grade?.rawValue ?? "?"
+            ForEach(scores, id: \.self) { score in
+                let active = hit?.frame == nil && hit?.target == .tier(score)
+                let value = score?.rawValue ?? "?"
                 Text(value)
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(TrackBand.color(grade))
+                    .background(TrackBand.color(score))
                     .overlay {
                         if active {
                             Rectangle().strokeBorder(.white, lineWidth: 3)
                         }
                     }
                     .accessibilityIdentifier("album.drop.\(value)")
-                    .accessibilityLabel(grade == nil ? "Clear track grade" : "Track grade \(value)")
+                    .accessibilityLabel(score == nil ? "Clear track score" : "Track score \(value)")
                     .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
