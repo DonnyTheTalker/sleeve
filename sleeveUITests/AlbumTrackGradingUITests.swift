@@ -53,6 +53,50 @@
             attach("Tracks appended to S")
         }
 
+        func testOptionUpMovesTheTrackJustGradedWithTheMouse() {
+            let first = track(1, named: "Pale Sound")
+            let second = track(2, named: "June Glass")
+            first.click()
+            choose("S")
+            checkValue(first, "Disc 1, track 1, S")
+            second.click()
+            choose("S")
+            checkValue(second, "Disc 1, track 2, S")
+            checkOrder(band("S"), first, second, band("A"))
+            attach("Mouse graded June Glass")
+
+            moveUpAfterGrade(second, to: 0, evidence: "Option-Up after mouse grade")
+            checkOrder(band("S"), second, first, band("A"))
+
+            selectLongAlbum()
+            app.typeKey(.space, modifierFlags: [])
+            XCTAssertFalse(choice("S").exists)
+            attach("Switched albums after track reorder")
+        }
+
+        func testMouseGradeKeepsFocusOnTheChosenDiscAcrossTiers() {
+            selectLongAlbum()
+            let first = track(1, named: "North Signal")
+            let second = track(1, disc: 2, named: "North Signal")
+            checkOrder(band("S"), first, second, band("A"))
+            second.click()
+            choose("A")
+            checkValue(second, "Disc 2, track 1, A")
+            checkOrder(band("A"), track(2), first, second, band("B"))
+            attach("Mouse graded second North Signal")
+
+            moveUpAfterGrade(second, to: 1, evidence: "Option-Up on second North Signal")
+            checkOrder(band("A"), track(2), second, first, band("B"))
+        }
+
+        private func moveUpAfterGrade(_ song: XCUIElement, to index: Int, evidence: String) {
+            app.typeKey(.upArrow, modifierFlags: .option)
+            let row = tracks.buttons.element(boundBy: index)
+            let moved = row.wait(for: \.identifier, toEqual: song.identifier, timeout: 3)
+            attach(evidence)
+            XCTAssertTrue(moved, "Expected \(song.identifier) at index \(index), found \(row.identifier)")
+        }
+
         func testTrackPickerKeyboardAndCancellation() throws {
             let song = track(1, named: "Pale Sound")
             for escape in [true, false] {
@@ -61,6 +105,7 @@
                 cancelPicker(withEscape: escape)
                 checkCounts("0/5", songs: 4)
                 checkOrder(band("?"), song, track(2))
+                attach(escape ? "Cancelled with Escape" : "Cancelled with outside click")
             }
 
             grade("?").click()

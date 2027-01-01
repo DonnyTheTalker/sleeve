@@ -188,15 +188,11 @@ private struct AlbumTrackRow: View {
             if let moveDown { Button("Move down") { move(moveDown) } }
         }
         .popover(isPresented: $showsPicker) {
-            TrackGradePicker(grades: grades, currentGrade: grade) { selection, viaKeyboard in
-                restoreFocus = viaKeyboard
-                showsPicker = false
+            TrackGradePicker(grades: grades, currentGrade: grade) { selection in
+                dismissPicker()
                 choose(selection)
             }
-            .onExitCommand {
-                restoreFocus = true
-                showsPicker = false
-            }
+            .onExitCommand(perform: dismissPicker)
         }
         .onChange(of: showsPicker) {
             if !showsPicker { isFocused = restoreFocus }
@@ -219,5 +215,10 @@ private struct AlbumTrackRow: View {
         restoreFocus = false
         isFocused = true
         showsPicker = true
+    }
+
+    private func dismissPicker() {
+        restoreFocus = true
+        showsPicker = false
     }
 }

@@ -3,7 +3,7 @@ import SwiftUI
 struct TrackGradePicker: View {
     let grades: [Grade?]
     let currentGrade: Grade?
-    let choose: (_ grade: Grade?, _ viaKeyboard: Bool) -> Void
+    let choose: (Grade?) -> Void
 
     @State private var cursor: Grade?
     @FocusState private var isFocused: Bool
@@ -32,7 +32,7 @@ struct TrackGradePicker: View {
             return .handled
         }
         .onKeyPress(.space, phases: .down) { _ in
-            choose(cursor, true)
+            choose(cursor)
             return .handled
         }
         .accessibilityElement(children: .contain)
@@ -43,7 +43,7 @@ struct TrackGradePicker: View {
         let value = grade?.rawValue ?? "?"
         let selected = grade == currentGrade
         let label = grade == nil ? "Clear track grade" : "Track grade \(value)"
-        return Button { choose(grade, false) } label: {
+        return Button { choose(grade) } label: {
             GradeChip(grade: grade, size: 32, active: selected)
                 .contentShape(Rectangle())
         }
