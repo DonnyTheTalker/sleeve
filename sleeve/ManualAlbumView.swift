@@ -4,6 +4,7 @@ import SwiftUI
 struct ManualAlbumView: View {
     let artists: [LibraryArtist]
     let isSaving: Bool
+    var readPaste: () -> String = { "" }
     let cancel: () -> Void
     let submit: (StoredAlbum) -> Void
 
@@ -12,12 +13,13 @@ struct ManualAlbumView: View {
     @State private var artistName = ""
     @State private var choosingArtist = false
     @State private var removingDisc: UUID?
+    @State private var pasting: ManualPasteRequest?
     @State private var confirmingDiscard = false
     @State private var confirmingDuplicate = false
     @FocusState private var focus: ManualFocus?
 
     private var showingDialog: Bool {
-        choosingArtist || removingDisc != nil || confirmingDiscard || confirmingDuplicate
+        choosingArtist || removingDisc != nil || confirmingDiscard || confirmingDuplicate || pasting != nil
     }
 
     var body: some View {
@@ -28,6 +30,19 @@ struct ManualAlbumView: View {
                 header(compact: compact)
                 editor(stacked: stacked, compact: compact, inline: stacked && proxy.size.width >= 800)
                 footer(narrow: proxy.size.width < 650)
+            }
+            .disabled(pasting != nil)
+            .allowsHitTesting(pasting == nil)
+            .accessibilityHidden(pasting != nil)
+            .opacity(pasting == nil ? 1 : 0)
+            .overlay {
+                if let pasting {
+                    pasteEditor(pasting)
+                        .id(pasting.id)
+                }
+            }
+            .background {
+                ManualPasteShortcut(isPresenting: pasting != nil, perform: pasteFromKeyboard)
             }
         }
         .frame(minWidth: 360, minHeight: 320)
@@ -94,7 +109,11 @@ struct ManualAlbumView: View {
                     ManualTrackList(
                         discs: $draft.discs, removingDisc: $removingDisc, focus: $focus,
                         stacked: stacked, compact: compact
-                    )
+                    ) { disc, number in
+                        guard !isSaving, !showingDialog else { return }
+                        pasting = ManualPasteRequest(disc: disc, number: number, source: readPaste(),
+                                                     previousFocus: .disc(disc.id))
+                    }
                     .padding(compact ? 16 : 24)
                 }
             }
@@ -197,6 +216,25 @@ struct ManualAlbumView: View {
         .overlay(alignment: .top) { Divider() }
     }
 
+    private func pasteFromKeyboard() -> Bool {
+        guard !isSaving, !showingDialog,
+              let request = ManualPasteRequest.fromKeyboard(discs: draft.discs, focus: focus, readPaste: readPaste)
+        else { return false }
+        pasting = request
+        return true
+    }
+
+    private func pasteEditor(_ request: ManualPasteRequest) -> some View {
+        ManualPasteView(request: request, album: draft) {
+            request.cancel(current: &pasting, focus: &focus)
+        } apply: { preview, mode in
+            guard pasting?.id == request.id, draft.apply(preview, to: request.disc.id, mode: mode),
+                  let disc = draft.discs.first(where: { $0.id == request.disc.id }) else { return }
+            pasting = nil
+            focus = disc.tracks.suffix(preview.rows.count).first.map { .track($0.id) }
+        }
+    }
+
     private func requestCancel() {
         guard !isSaving, !showingDialog else { return }
         if draft.hasChanges || !artistName.isEmpty {
@@ -216,7 +254,7 @@ struct ManualAlbumView: View {
     }
 
     private func save() {
-        guard !isSaving, !creatingArtist, let album = try? draft.makeAlbum() else { return }
+        guard !isSaving, !creatingArtist, pasting == nil, let album = try? draft.makeAlbum() else { return }
         submit(album)
     }
 }
@@ -278,8 +316,17 @@ enum ManualFocus: Hashable {
     case title
     case year
     case artistName
+    case disc(UUID)
     case track(UUID)
     case duration(UUID)
+
+    func belongsToDisc(_ disc: ManualAlbumDraft.Disc) -> Bool {
+        switch self {
+        case let .disc(id): disc.id == id
+        case let .track(id), let .duration(id): disc.tracks.contains { $0.id == id }
+        default: false
+        }
+    }
 }
 
 struct ManualTextField: View {

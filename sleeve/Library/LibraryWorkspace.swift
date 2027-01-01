@@ -147,11 +147,22 @@ private struct ManualAlbumSheet: View {
             }
         case let .ready(artists):
             ManualAlbumView(
-                artists: artists, isSaving: startup.isSaving,
+                artists: artists, isSaving: startup.isSaving, readPaste: pasteReader,
                 cancel: { startup.cancelManualEntry(entry) },
                 submit: { startup.submitManualAlbum($0, from: entry) }
             )
+            #if DEBUG
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("manual.paste.fixture", isEnabled: startup.lifecycle != nil)
+            #endif
         }
+    }
+
+    private var pasteReader: () -> String {
+        #if DEBUG
+            if startup.lifecycle != nil { return { "1. 1979\n2. bay" } }
+        #endif
+        return { NSPasteboard.general.string(forType: .string) ?? "" }
     }
 
     private var cancelButton: some View {
