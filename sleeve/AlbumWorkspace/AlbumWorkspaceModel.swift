@@ -12,11 +12,17 @@ final class AlbumWorkspaceModel {
     let albums: [StoredAlbum]
     private(set) var selectedIndex = 0
     private(set) var ratedSongCount = 0
-    private(set) var errorMessage: String?
+
+    private enum SaveTarget: Hashable {
+        case album(sessionID: UUID)
+        case track(sessionID: UUID, recordingID: UUID)
+    }
 
     private let ratings: RatingStore
     private var snapshots: [Int: Snapshot] = [:]
     private var pending: Task<Void, Never>?
+    private var failedSaves: Set<SaveTarget> = []
+    private var loadFailed = false
 
     init(albums: [StoredAlbum], ratings: RatingStore) {
         precondition(!albums.isEmpty)
@@ -28,6 +34,16 @@ final class AlbumWorkspaceModel {
     var grade: Grade? { rating(at: selectedIndex)?.grade }
     var isBusy: Bool { pending != nil }
     var ratedCount: Int { ratedCount(at: selectedIndex) }
+
+    var errorMessage: String? {
+        if loadFailed { return "Could not load ratings." }
+        if failedSaves.count > 1 { return "Could not save some grades." }
+        switch failedSaves.first {
+        case .album: return "Could not save the album grade."
+        case .track: return "Could not save the track grade."
+        case nil: return nil
+        }
+    }
 
     var sections: [AlbumTrackSection] {
         let grades: [Grade?] = [.tierS, .tierA, .tierB, .tierC, .tierD, nil]
@@ -61,14 +77,36 @@ final class AlbumWorkspaceModel {
     func setGrade(_ grade: Grade?) async {
         let index = selectedIndex
         await enqueue { [self] in
-            guard rating(at: index) != nil else { return }
+            guard let rating = rating(at: index) else { return }
+            let target = SaveTarget.album(sessionID: rating.sessionID)
             do {
                 try await ratings.setAlbumGrade(grade, albumID: albums[index].id, at: .now)
             } catch {
-                errorMessage = "Could not save the album grade."
+                failedSaves.insert(target)
                 return
             }
-            await refresh([index])
+            await refresh([index], afterSaving: target)
+        }
+    }
+
+    func setTrackGrade(_ grade: Grade?, for track: StoredAlbum.Track, albumID: UUID) async {
+        let index = selectedIndex
+        guard album.id == albumID, album.edition.tracks.contains(track),
+              let sessionID = rating(at: index)?.sessionID else { return }
+        let recordingID = track.recording.id
+        await enqueue { [self] in
+            guard rating(at: index)?.sessionID == sessionID else { return }
+            let target = SaveTarget.track(sessionID: sessionID, recordingID: recordingID)
+            do {
+                try await ratings.setRecordingGrade(grade, recordingID: recordingID, albumID: albumID, at: .now)
+            } catch {
+                failedSaves.insert(target)
+                return
+            }
+            let linked = albums.indices.filter { index in
+                albums[index].edition.tracks.contains { $0.recording.id == recordingID }
+            }
+            await refresh(linked, afterSaving: target)
         }
     }
 
@@ -84,7 +122,7 @@ final class AlbumWorkspaceModel {
         if pending == task { pending = nil }
     }
 
-    private func refresh(_ indices: some Sequence<Int>) async {
+    private func refresh(_ indices: some Sequence<Int>, afterSaving target: SaveTarget? = nil) async {
         do {
             var loaded = snapshots
             for index in indices {
@@ -93,10 +131,15 @@ final class AlbumWorkspaceModel {
                 loaded[index] = try Snapshot(album: album, rating: rating)
             }
             snapshots = loaded
-            errorMessage = nil
+            loadFailed = false
+            if let target {
+                failedSaves.remove(target)
+            } else {
+                failedSaves.removeAll()
+            }
         } catch {
             snapshots = [:]
-            errorMessage = "Could not load ratings."
+            loadFailed = true
         }
         let tracks = snapshots.values.lazy.flatMap(\.rating.tracks)
         ratedSongCount = Set(tracks.filter { $0.grade != nil }.map(\.recordingID)).count

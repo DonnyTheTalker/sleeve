@@ -10,19 +10,40 @@ struct AlbumTracksView: View {
         case track(AlbumRating.Position)
     }
 
+    private enum Row: Identifiable {
+        case header(Grade?)
+        case track(StoredAlbum.Track, Grade?)
+
+        var id: RowID {
+            switch self {
+            case let .header(grade): .header(grade)
+            case let .track(track, _): .track(track.slot)
+            }
+        }
+    }
+
     @State private var position = ScrollPosition(idType: RowID.self)
 
     var body: some View {
+        let albumID = model.album.id
+        let sections = model.sections
+        let grades = sections.map(\.grade)
+        // Keep the same button and keyboard focus when a track moves between tiers.
+        let rows = sections.flatMap { section in
+            [Row.header(section.grade)] + section.tracks.map { .track($0, section.grade) }
+        }
         VStack(spacing: 0) {
             heading
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(model.sections, id: \.grade) { section in
-                        header(section.grade)
-                            .id(RowID.header(section.grade))
-                        ForEach(section.tracks, id: \.slot) { track in
-                            row(track)
-                                .id(RowID.track(track.slot))
+                    ForEach(rows) { row in
+                        switch row {
+                        case let .header(grade):
+                            header(grade)
+                        case let .track(track, grade):
+                            AlbumTrackRow(track: track, grade: grade, grades: grades) { selection in
+                                Task { await model.setTrackGrade(selection, for: track, albumID: albumID) }
+                            }
                         }
                     }
                 }
@@ -68,7 +89,8 @@ struct AlbumTracksView: View {
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             .background(bandColor(grade))
             .accessibilityAddTraits(.isHeader)
-            .accessibilityHint(grade == nil ? "Unrated tracks" : "Track grade")
+            .accessibilityLabel(grade?.rawValue ?? "Unrated tracks")
+            .accessibilityHint("Track grade", isEnabled: grade != nil)
     }
 
     private func bandColor(_ grade: Grade?) -> Color {
@@ -81,16 +103,77 @@ struct AlbumTracksView: View {
         case nil: Color(red: 0.42, green: 0.42, blue: 0.44)
         }
     }
+}
 
-    private func row(_ track: StoredAlbum.Track) -> some View {
-        Text(track.recording.title)
-            .font(.system(size: 15, weight: .medium))
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white.opacity(0.04))
-            .overlay(alignment: .bottom) { Divider() }
+private struct AlbumTrackRow: View {
+    let track: StoredAlbum.Track
+    let grade: Grade?
+    let grades: [Grade?]
+    let choose: (Grade?) -> Void
+
+    @Environment(\.pixelLength) private var pixelLength
+    @State private var showsPicker = false
+    @State private var restoreFocus = false
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        Button(action: openPicker) {
+            Text(track.recording.title)
+                .font(.system(size: 15, weight: .medium))
+                .lineLimit(nil)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.white.opacity(0.04))
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(.separator)
+                        .frame(height: pixelLength)
+                        .allowsHitTesting(false)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(interactions: .edit)
+        .focused($isFocused)
+        .focusEffectDisabled()
+        .overlay {
+            if isFocused, !showsPicker {
+                RoundedRectangle(cornerRadius: 4)
+                    .strokeBorder(.white, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onKeyPress(.space, phases: .down) { _ in
+            openPicker()
+            return .handled
+        }
+        .accessibilityIdentifier("album.track.\(track.disc).\(track.position)")
+        .accessibilityLabel(track.recording.title)
+        .accessibilityValue("Disc \(track.disc), track \(track.position), \(grade?.rawValue ?? "Unrated")")
+        .accessibilityHint("Choose a track grade")
+        .popover(isPresented: $showsPicker) {
+            TrackGradePicker(grades: grades, currentGrade: grade) { selection, viaKeyboard in
+                restoreFocus = viaKeyboard
+                showsPicker = false
+                choose(selection)
+            }
+            .onExitCommand {
+                restoreFocus = true
+                showsPicker = false
+            }
+        }
+        .onChange(of: showsPicker) {
+            if !showsPicker { isFocused = restoreFocus }
+        }
+    }
+
+    private func openPicker() {
+        restoreFocus = false
+        isFocused = true
+        showsPicker = true
     }
 }
 

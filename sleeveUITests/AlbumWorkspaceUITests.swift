@@ -3,10 +3,10 @@
     import XCTest
 
     final class AlbumWorkspaceUITests: XCTestCase {
-        @MainActor private lazy var app = XCUIApplication()
-        @MainActor private lazy var window = app.windows.firstMatch
-        @MainActor private lazy var tracks = window.scrollViews["album.tracks"]
-        private let grades = ["S", "A", "B", "C", "D", "?"]
+        @MainActor lazy var app = XCUIApplication()
+        @MainActor lazy var window = app.windows.firstMatch
+        @MainActor lazy var tracks = window.scrollViews["album.tracks"]
+        let grades = ["S", "A", "B", "C", "D", "?"]
 
         @MainActor
         override func setUp() async throws {
@@ -29,10 +29,11 @@
             XCTAssertTrue(window.staticTexts["2016"].exists)
             XCTAssertTrue(window.staticTexts["0/5 rated"].exists)
             let titles = ["Pale Sound", "June Glass", "Split Level", "Blue Quay", "Salt Index"]
-            let rows = tracks.staticTexts.allElementsBoundByIndex.map {
+            let headers = tracks.staticTexts.allElementsBoundByIndex.map {
                 $0.label.isEmpty ? $0.value as? String ?? "" : $0.label
             }
-            XCTAssertEqual(rows, grades + titles)
+            XCTAssertEqual(headers, ["S", "A", "B", "C", "D", "Unrated tracks"])
+            XCTAssertEqual(tracks.buttons.allElementsBoundByIndex.map { buttonName($0) }, titles)
             checkGrade("?", named: "Initial")
             try checkHeaderBands()
             checkNavigation()
@@ -117,6 +118,10 @@
             for control in controls {
                 XCTAssertFalse(workspace.buttons[control].label.isEmpty, control)
             }
+            for position in 1 ... 5 {
+                XCTAssertFalse(buttonName(track(position)).isEmpty)
+            }
+            XCTAssertTrue(band("?").exists)
 
             try app.performAccessibilityAudit(for: [.action, .sufficientElementDescription]) { issue in
                 guard issue.auditType == .sufficientElementDescription, let host = issue.element,
@@ -167,8 +172,8 @@
             }
             // Keep the compact viewport short enough not to reach the end of the list.
             let height = min(768, original.height)
-            let song = tracks.staticTexts["Night Mooring"]
-            let row = tracks.staticTexts["Static Buoy"].frame.midY - tracks.staticTexts["Wash Line"].frame.midY
+            let song = track(4, named: "Night Mooring")
+            let row = track(7, named: "Static Buoy").frame.midY - track(6, named: "Wash Line").frame.midY
             func offset() -> CGFloat { song.frame.midY - tracks.frame.minY }
             tracks.scroll(byDeltaX: 0, deltaY: 1.5 * row - offset())
             let start = offset()
@@ -187,7 +192,7 @@
                     XCTAssertLessThan(window.buttons["album.select.0"].frame.maxY, tracks.frame.minY)
                     XCTAssertGreaterThan(tracks.frame.minX, grade("?").frame.maxX)
                 }
-                XCTAssertGreaterThan(tracks.staticTexts["Terminal Violet"].frame.minY, tracks.frame.maxY)
+                XCTAssertGreaterThan(track(12, disc: 2, named: "Terminal Violet").frame.minY, tracks.frame.maxY)
             }
             for value in offsets {
                 XCTAssertEqual(value, start, accuracy: row, "Night Mooring offsets: \(offsets)")
@@ -195,13 +200,13 @@
         }
 
         @MainActor
-        func testLongAlbumScrollsIndependentlyThroughResize() {
+        func testLongAlbumScrollsIndependentlyThroughResize() throws {
             let original = window.frame.size
             selectLongAlbum()
             XCTAssertTrue(window.staticTexts["Where the Last Ferries Disappear Beyond the Breakwater"].exists)
-            XCTAssertEqual(tracks.staticTexts.matching(identifier: "North Signal").count, 2)
-            let first = tracks.staticTexts.matching(identifier: "North Signal").firstMatch
-            XCTAssertLessThan(tracks.staticTexts["S"].frame.maxY, first.frame.minY)
+            XCTAssertEqual(tracks.buttons.allElementsBoundByIndex.filter { buttonName($0) == "North Signal" }.count, 2)
+            let first = track(1, named: "North Signal")
+            try checkFirstRow(first, below: "S")
             checkGrade("B", named: "Long album")
             checkNavigation()
             resize(to: CGSize(width: 900, height: 600))
@@ -217,7 +222,7 @@
             XCTAssertTrue(grades.allSatisfy { grade($0).isHittable })
             checkGrade("B", named: "Minimum")
 
-            let last = tracks.staticTexts["Terminal Violet"]
+            let last = track(12, disc: 2, named: "Terminal Violet")
             XCTAssertFalse(last.isHittable)
             let fixed = grade("S").frame
             tracks.scroll(byDeltaX: 0, deltaY: -5000)
@@ -231,20 +236,34 @@
             XCTAssertTrue(window.staticTexts["5/24 rated"].exists)
             XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 3))
         }
+    }
 
-        @MainActor
-        private func selectLongAlbum() {
+    @MainActor
+    extension AlbumWorkspaceUITests {
+        func selectLongAlbum() {
             window.buttons["album.select.1"].click()
             XCTAssertTrue(window.staticTexts["5/24 rated"].waitForExistence(timeout: 3))
             XCTAssertTrue(grade("B").isSelected)
         }
 
-        @MainActor
-        private func grade(_ name: String) -> XCUIElement {
+        func grade(_ name: String) -> XCUIElement {
             window.buttons["album.grade.\(name)"]
         }
 
-        @MainActor
+        func band(_ name: String) -> XCUIElement {
+            tracks.staticTexts[name == "?" ? "Unrated tracks" : name]
+        }
+
+        private func buttonName(_ button: XCUIElement) -> String {
+            button.label.isEmpty ? button.title : button.label
+        }
+
+        func track(_ position: Int, disc: Int = 1, named title: String? = nil) -> XCUIElement {
+            let button = tracks.buttons["album.track.\(disc).\(position)"]
+            if let title { XCTAssertEqual(buttonName(button), title) }
+            return button
+        }
+
         @discardableResult
         private func checkGrade(_ expected: String, named name: String) -> XCUIScreenshot {
             XCTAssertTrue(grade(expected).wait(for: \.isSelected, toEqual: true, timeout: 3))
@@ -252,8 +271,7 @@
             return attach(name)
         }
 
-        @MainActor
-        private func resize(to size: CGSize) {
+        func resize(to size: CGSize) {
             let frame = window.frame
             guard frame.size != size else { return }
             let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
@@ -263,10 +281,9 @@
             XCTAssertEqual(window.frame.width, size.width, accuracy: 2)
         }
 
-        @MainActor
         @discardableResult
-        private func attach(_ name: String) -> XCUIScreenshot {
-            let screenshot = window.screenshot()
+        func attach(_ name: String, element: XCUIElement? = nil) -> XCUIScreenshot {
+            let screenshot = (element ?? window).screenshot()
             let attachment = XCTAttachment(screenshot: screenshot, quality: .original)
             attachment.name = "Desk - \(name)"
             attachment.lifetime = .keepAlways
@@ -276,15 +293,15 @@
     }
 
     @MainActor
-    private extension AlbumWorkspaceUITests {
-        func focusedGrades(in screenshot: XCUIScreenshot) throws -> [String] {
+    extension AlbumWorkspaceUITests {
+        func focusedGrades(in screenshot: XCUIScreenshot, picker: XCUIElement? = nil) throws -> [String] {
             // macOS XCTest has no hasFocus. Look for white along the top edge, clear of the letter.
-            let bounds = window.frame
+            let bounds = (picker ?? window).frame
             let pixels = try XCTUnwrap(NSBitmapImageRep(data: screenshot.pngRepresentation))
             let scale = CGFloat(pixels.pixelsWide) / bounds.width
             let radius = Int(5 * scale)
             return try grades.filter { name in
-                let frame = grade(name).frame
+                let frame = (picker?.buttons["track.grade.\(name)"] ?? grade(name)).frame
                 let center = Int((frame.midX - bounds.minX) * scale)
                 let top = Int((frame.minY - bounds.minY) * scale)
                 for line in (top - radius) ... (top + radius) {
@@ -296,14 +313,14 @@
             }
         }
 
-        func checkHeaderBands() throws {
+        private func checkHeaderBands() throws {
             let pane = tracks.frame
             let pixels = try XCTUnwrap(NSBitmapImageRep(data: tracks.screenshot().pngRepresentation))
             let scale = CGFloat(pixels.pixelsHigh) / pane.height
             var colors = Set<NSColor>()
             for name in grades {
                 // Sample above the letter and clear of the scrollbar.
-                let line = tracks.staticTexts[name].frame.midY - pane.minY - 12
+                let line = band(name).frame.midY - pane.minY - 12
                 let samples = try [0.03, 0.5, 0.95].map { fraction in
                     let column = Int(Double(pixels.pixelsWide) * fraction)
                     return try XCTUnwrap(pixels.colorAt(x: column, y: Int(line * scale))?.usingColorSpace(.sRGB))
@@ -318,7 +335,24 @@
                 colors.insert(center)
             }
             XCTAssertEqual(colors.count, grades.count)
-            XCTAssertLessThan(tracks.staticTexts["?"].frame.maxY, tracks.staticTexts["Pale Sound"].frame.minY)
+            try checkFirstRow(track(1, named: "Pale Sound"), below: "?")
+        }
+
+        private func checkFirstRow(_ row: XCUIElement, below name: String) throws {
+            let frame = row.frame
+            XCTAssertLessThanOrEqual(band(name).frame.maxY, frame.minY)
+            // The full button may touch the band. Its title must still be inset.
+            let pixels = try XCTUnwrap(NSBitmapImageRep(data: row.screenshot().pngRepresentation))
+            let scale = CGFloat(pixels.pixelsHigh) / frame.height
+            let columns = 0 ..< pixels.pixelsWide / 2
+            let firstInk = (0 ..< pixels.pixelsHigh).first { line in
+                columns.contains { column in
+                    let color = pixels.colorAt(x: column, y: line)?.usingColorSpace(.sRGB)
+                    return (color?.brightnessComponent ?? 0) > 0.8
+                }
+            }
+            let inset = try CGFloat(XCTUnwrap(firstInk)) / scale
+            XCTAssertGreaterThanOrEqual(inset, 6, "Title below \(name)")
         }
     }
 #endif
