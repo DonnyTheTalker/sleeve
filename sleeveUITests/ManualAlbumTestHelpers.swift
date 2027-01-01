@@ -21,6 +21,29 @@
             return button
         }
 
+        private func alertButton(_ name: String) -> XCUIElement? {
+            // Native alerts reuse action identifiers. Exclude the form's Cancel behind the alert.
+            let action = NSPredicate(
+                format: "identifier != 'manual.cancel' AND (title == %@ OR label == %@)", name, name
+            )
+            let matches = app.buttons.matching(action)
+            let ready = NSPredicate(format: "count == 1 AND element.enabled == YES AND element.hittable == YES")
+            let expectation = XCTNSPredicateExpectation(predicate: ready, object: matches)
+            guard XCTWaiter.wait(for: [expectation], timeout: 5) == .completed else {
+                switch matches.count {
+                case 0:
+                    XCTFail("Missing alert button: \(name)")
+                case 1:
+                    let button = matches.element
+                    XCTFail("Alert button \(name): enabled=\(button.isEnabled), hittable=\(button.isHittable)")
+                case let count:
+                    XCTFail("Ambiguous alert button: \(name) (\(count) matches)")
+                }
+                return nil
+            }
+            return matches.element
+        }
+
         func enter(_ id: String, _ text: String, after buttons: String..., focused: Bool = false) {
             for name in buttons { manualButton(name).click() }
             let field = app.textFields["manual.\(id)"]
@@ -52,14 +75,14 @@
             XCTAssertEqual(draftTitles, [title, "low"])
 
             app.typeKey(.escape, modifierFlags: [])
-            let keep = manualButton("Keep Editing")
+            guard let keep = alertButton("Keep Editing") else { return }
             capture("Manual discard warning")
             app.typeKey(.return, modifierFlags: [])
             XCTAssertTrue(keep.waitForNonExistence(timeout: 5))
             XCTAssertEqual(draftTitles, [title, "low"])
             XCTAssertTrue(app.buttons["manual.save"].isEnabled)
             manualButton("manual.cancel").click()
-            manualButton("Discard").click()
+            alertButton("Discard")?.click()
         }
 
         func advanceToExistingTrack() {
@@ -143,18 +166,16 @@
             enter("track.1.1.title", "new")
             capture("Manual duplicate before submission")
             manualButton("manual.save").click()
-            let addAnyway = manualButton("Add Anyway")
+            guard let addAnyway = alertButton("Add Anyway") else { return }
             capture("Manual duplicate warning")
-            // The form behind the alert also has a Cancel button.
-            let cancel = NSPredicate(
-                format: "identifier != 'manual.cancel' AND (title == 'Cancel' OR label == 'Cancel')"
-            )
-            app.buttons.matching(cancel).element.click()
+            guard let cancel = alertButton("Cancel") else { return }
+            cancel.click()
             XCTAssertTrue(addAnyway.waitForNonExistence(timeout: 5))
             XCTAssertEqual(draftTitles, ["echo", "new"])
             XCTAssertEqual(app.textFields["manual.year"].value as? String, "2008")
             manualButton("manual.save").click()
-            manualButton("Add Anyway").click()
+            guard let confirm = alertButton("Add Anyway") else { return }
+            confirm.click()
             checkEcho(track: "new")
         }
 
