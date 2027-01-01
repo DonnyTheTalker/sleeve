@@ -17,6 +17,11 @@ enum LibraryPackage {
         let id: UUID
     }
 
+    struct Session: Sendable {
+        let writer: DatabaseQueue
+        let artwork: ArtworkStore
+    }
+
     final class Access: Sendable {
         private let end: @Sendable () -> Void
 
@@ -77,9 +82,12 @@ enum LibraryPackage {
         try await withValidatedPackage(location) { ($0, false) }
     }
 
-    static func writer(for library: Descriptor, at location: Location, access: Access) async throws -> DatabaseQueue {
-        try await withValidatedPackage(location) { opened in
+    static func session(for library: Descriptor, at selected: Location? = nil, access: Access) async throws -> Session {
+        let location = try selected ?? Location(library.url)
+        return try await withValidatedPackage(location) { opened in
             guard opened.id == library.id else { throw OpenError.invalidPackage }
+            let files = try ArtworkFiles(package: location.directory, databaseName: databaseName,
+                                         access: access, selected: library.url)
             let mode = URLQueryItem(name: "mode", value: "rw")
             let uri = location.directory.url.appending(component: databaseName).appending(queryItems: [mode])
             var configuration = Configuration()
@@ -98,7 +106,9 @@ enum LibraryPackage {
             }
             let queue = try DatabaseQueue(path: uri.absoluteString, configuration: configuration)
             let activeWAL = try queue.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") == "wal" }
-            return (queue, activeWAL)
+            try files.verify()
+            let artwork = ArtworkStore(writer: queue, libraryID: opened.id, files: files)
+            return (Session(writer: queue, artwork: artwork), activeWAL)
         }
     }
 
@@ -191,6 +201,7 @@ enum LibraryPackage {
               try Row.fetchOne(database, sql: "PRAGMA foreign_key_check") == nil,
               try Row.fetchOne(database, sql: AlbumSchema.invalidRows) == nil,
               try Row.fetchOne(database, sql: RatingSchema.invalidRows) == nil,
+              try Row.fetchOne(database, sql: ArtworkSchema.invalidRows) == nil,
               let row = try Row.fetchOne(database, sql: "SELECT * FROM library_metadata"),
               case .blob = (row["library_id"] as DatabaseValue).storage,
               let identity = UUID.fromDatabaseValue(row["library_id"])
@@ -252,6 +263,7 @@ enum LibraryPackage {
     """
 
     private static let schema = [metadataTable] + AlbumSchema.statements + RatingSchema.statements
+        + ArtworkSchema.statements
 
     private static func initializeDatabase(in package: URL) async throws {
         let queue = try DatabaseQueue(path: package.appending(component: databaseName).path)
@@ -320,7 +332,7 @@ final class DirectoryHandle: Sendable {
         return URL(filePath: path, directoryHint: .isDirectory)
     }
 
-    func verifyIdentity() throws {
+    func verifyIdentity(alsoAt alternate: String? = nil) throws {
         try parent?.verifyIdentity()
         var held = stat()
         var current = stat()
@@ -328,8 +340,8 @@ final class DirectoryHandle: Sendable {
         let flags = selectedPath == nil ? AT_SYMLINK_NOFOLLOW : AT_SYMLINK_NOFOLLOW_ANY
         try check(fstatat(parent?.descriptor ?? AT_FDCWD, name, &current, flags))
         guard held.st_dev == current.st_dev, held.st_ino == current.st_ino else { throw POSIXError(.ESTALE) }
-        if let selectedPath, selectedPath != name {
-            try check(fstatat(AT_FDCWD, selectedPath, &current, AT_SYMLINK_NOFOLLOW))
+        for case let path? in [selectedPath, alternate] where path != name {
+            try check(fstatat(AT_FDCWD, path, &current, AT_SYMLINK_NOFOLLOW))
             guard held.st_dev == current.st_dev, held.st_ino == current.st_ino else { throw POSIXError(.ESTALE) }
         }
     }

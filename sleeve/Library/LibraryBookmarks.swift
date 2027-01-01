@@ -66,6 +66,10 @@ struct LibraryBookmarks: Sendable {
     }
 
     func writer(for library: LibraryPackage.Descriptor) async throws -> DatabaseQueue {
+        try await session(for: library).writer
+    }
+
+    func session(for library: LibraryPackage.Descriptor) async throws -> LibraryPackage.Session {
         guard let selection = try await load() else { throw LibraryPackage.OpenError.inaccessible }
         guard selection.id == library.id else { throw Failure.differentLibrary }
         let resolved = try resolve(selection.bookmark).url
@@ -75,7 +79,7 @@ struct LibraryBookmarks: Sendable {
         guard location.directory.url.resolvingSymlinksInPath().path == library.url.resolvingSymlinksInPath().path else {
             throw Failure.differentLibrary
         }
-        return try await LibraryPackage.writer(for: library, at: location, access: access)
+        return try await LibraryPackage.session(for: library, at: location, access: access)
     }
 
     func select(_ url: URL, creating: Bool, expectedID: UUID?) async throws -> LibraryPackage.Descriptor {

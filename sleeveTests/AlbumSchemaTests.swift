@@ -26,9 +26,9 @@ final class AlbumSchemaTests {
             WHERE schema = 'main' AND name NOT GLOB 'sqlite_*' AND strict = 1
             ORDER BY name
             """)
-            try #require(tables == ["album", "album_credit", "artist", "edition", "grade_change", "library_metadata",
-                                    "rating_order", "rating_session", "recording", "recording_credit",
-                                    "recording_grade", "track"])
+            try #require(tables == ["album", "album_credit", "artist", "artist_portrait", "edition", "edition_cover",
+                                    "grade_change", "library_metadata", "rating_order", "rating_session", "recording",
+                                    "recording_credit", "recording_grade", "track"])
             for table in tables where table != "library_metadata" {
                 #expect(try Int.fetchOne(database, sql: "SELECT count(*) FROM \(table)") == 0)
             }

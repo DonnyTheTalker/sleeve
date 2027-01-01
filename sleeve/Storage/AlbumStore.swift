@@ -21,39 +21,41 @@ struct AlbumStore: Sendable {
     let writer: any DatabaseWriter
 
     func insert(_ album: StoredAlbum) async throws {
+        try await writer.write { try Self.insert(album, in: $0) }
+    }
+
+    static func insert(_ album: StoredAlbum, in database: Database) throws {
         let edition = album.edition
         guard !album.credits.isEmpty, !edition.tracks.isEmpty else { throw StoreError.incompleteAlbum }
 
-        try await writer.write { database in
+        try database.execute(
+            sql: "INSERT INTO album (id, title, year) VALUES (?, ?, ?)",
+            arguments: [album.id, album.title, album.year]
+        )
+        try CreditOwner.album.insert(album.credits, for: album.id, in: database)
+        try database.execute(
+            sql: "INSERT INTO edition (id, album_id, title) VALUES (?, ?, ?)",
+            arguments: [edition.id, album.id, edition.title]
+        )
+        for track in edition.tracks {
+            try Self.insertOrReuse(track.recording, in: database)
             try database.execute(
-                sql: "INSERT INTO album (id, title, year) VALUES (?, ?, ?)",
-                arguments: [album.id, album.title, album.year]
+                sql: "INSERT INTO track (edition_id, disc, position, recording_id) VALUES (?, ?, ?, ?)",
+                arguments: [edition.id, track.disc, track.position, track.recording.id]
             )
-            try CreditOwner.album.insert(album.credits, for: album.id, in: database)
-            try database.execute(
-                sql: "INSERT INTO edition (id, album_id, title) VALUES (?, ?, ?)",
-                arguments: [edition.id, album.id, edition.title]
-            )
-            for track in edition.tracks {
-                try Self.insertOrReuse(track.recording, in: database)
-                try database.execute(
-                    sql: "INSERT INTO track (edition_id, disc, position, recording_id) VALUES (?, ?, ?, ?)",
-                    arguments: [edition.id, track.disc, track.position, track.recording.id]
-                )
-            }
-            try database.execute(
-                sql: "INSERT INTO rating_session (id, album_id) VALUES (?, ?)",
-                arguments: [UUID(), album.id]
-            )
-            try database.execute(sql: """
-            INSERT INTO rating_order (album_id, recording_id, occurrence, position)
-            SELECT ?, recording_id,
-                   row_number() OVER (PARTITION BY recording_id ORDER BY disc, position),
-                   row_number() OVER (ORDER BY disc, position)
-            FROM track JOIN recording_grade USING (recording_id)
-            WHERE edition_id = ?
-            """, arguments: [album.id, edition.id])
         }
+        try database.execute(
+            sql: "INSERT INTO rating_session (id, album_id) VALUES (?, ?)",
+            arguments: [UUID(), album.id]
+        )
+        try database.execute(sql: """
+        INSERT INTO rating_order (album_id, recording_id, occurrence, position)
+        SELECT ?, recording_id,
+               row_number() OVER (PARTITION BY recording_id ORDER BY disc, position),
+               row_number() OVER (ORDER BY disc, position)
+        FROM track JOIN recording_grade USING (recording_id)
+        WHERE edition_id = ?
+        """, arguments: [album.id, edition.id])
     }
 
     func summaries() async throws -> [Summary] {
