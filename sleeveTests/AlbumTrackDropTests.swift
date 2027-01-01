@@ -296,6 +296,38 @@ extension AlbumTrackDropTests {
         #expect(TrackDropOverlay.previewY(target: nil, pointerY: 120, listHeight: 98) == 62)
     }
 
+    @Test(arguments: [false, true])
+    func savingGradeRefreshesExternalSharedGradeOnBothAlbums(gradingAlbum: Bool) async throws {
+        let tracks = first.edition.tracks
+        await model.load()
+        try await store.setRecordingGrade(.tierB, recordingID: tracks[0].recording.id, at: .now)
+        if gradingAlbum {
+            await model.setGrade(.tierA)
+        } else {
+            await model.setTrackGrade(.tierS, for: tracks[1], albumID: first.id)
+        }
+        #expect(model.errorMessage == nil)
+        #expect(model.ratedCount == (gradingAlbum ? 1 : 2))
+        #expect(model.ratedCount(at: 1) == 2)
+        #expect(model.ratedSongCount == (gradingAlbum ? 1 : 2))
+        #expect(model.rating(at: 1)?.startedAt == nil)
+        #expect(try await store.rating(for: first.id) == model.rating(at: 0))
+        #expect(try await store.rating(for: second.id) == model.rating(at: 1))
+    }
+
+    @Test
+    func savingOrderRefreshesExternalGradeOnOtherAlbum() async throws {
+        let tracks = second.edition.tracks
+        try await store.setRecordingGrade(.tierS, recordingID: tracks[0].recording.id, at: .now)
+        await model.select(1)
+        try await store.setRecordingGrade(.tierB, recordingID: first.edition.tracks[1].recording.id, at: .now)
+        try await move(tracks[0], to: .after(.tierS, tracks[3].slot))
+        #expect(model.sections.first?.tracks == [tracks[3], tracks[0]])
+        #expect(model.ratedSongCount == 2)
+        #expect(model.ratedCount(at: 0) == 2)
+        #expect(try await store.rating(for: first.id) == model.rating(at: 0))
+    }
+
     @Test
     func staleDropRefreshesSharedGradesWithoutJournalingOrClearingAnUnrelatedFailure() async throws {
         let tracks = second.edition.tracks
