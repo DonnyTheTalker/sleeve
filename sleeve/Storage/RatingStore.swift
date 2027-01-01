@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-extension Grade: DatabaseValueConvertible {}
+extension Score: DatabaseValueConvertible {}
 
 struct RatingStore: Sendable {
     struct StaleRating: Error {}
@@ -26,7 +26,7 @@ struct RatingStore: Sendable {
                 ratings[albumID] = try AlbumRating(
                     sessionID: session.decode(forColumn: "id"),
                     startedAt: start.map(Date.init(timeIntervalSince1970:)),
-                    grade: session.decode(forColumn: "grade"),
+                    score: session.decode(forColumn: "grade"),
                     tracks: Self.slots(for: albumID, in: database).map(\.track)
                 )
             }
@@ -34,28 +34,28 @@ struct RatingStore: Sendable {
         }
     }
 
-    func grade(for recordingID: UUID) async throws -> Grade? {
+    func score(for recordingID: UUID) async throws -> Score? {
         try await writer.read { database in
-            try Grade.fetchOne(database, sql: "SELECT grade FROM recording_grade WHERE recording_id = ?",
+            try Score.fetchOne(database, sql: "SELECT grade FROM recording_grade WHERE recording_id = ?",
                                arguments: [recordingID])
         }
     }
 
-    func setAlbumGrade(_ grade: Grade?, albumID: UUID, at date: Date) async throws {
+    func setAlbumScore(_ score: Score?, albumID: UUID, at date: Date) async throws {
         try await writer.write { database in
             guard let session = try Self.session(for: albumID, in: database) else { throw StoreError.unknownTarget }
-            let old: Grade? = try session.decode(forColumn: "grade")
-            guard old != grade else { return }
+            let old: Score? = try session.decode(forColumn: "grade")
+            guard old != score else { return }
             let sessionID: UUID = try session.decode(forColumn: "id")
             try database.execute(sql: """
             UPDATE rating_session SET grade = ?, started_at = coalesce(started_at, ?) WHERE id = ?
-            """, arguments: [grade, date.timeIntervalSince1970, sessionID])
-            try Change(sessionID: sessionID, recordingID: nil, old: old, new: grade).insert(at: date, in: database)
+            """, arguments: [score, date.timeIntervalSince1970, sessionID])
+            try Change(sessionID: sessionID, recordingID: nil, old: old, new: score).insert(at: date, in: database)
         }
     }
 
-    func setRecordingGrade(
-        _ grade: Grade?,
+    func setRecordingScore(
+        _ score: Score?,
         recordingID: UUID,
         albumID: UUID? = nil,
         insertionIndex: Int? = nil,
@@ -68,7 +68,7 @@ struct RatingStore: Sendable {
             WHERE recording.id = ?
             """, arguments: [recordingID])
             guard let row else { throw StoreError.unknownTarget }
-            let old: Grade? = try row.decode(forColumn: "grade")
+            let old: Score? = try row.decode(forColumn: "grade")
             let albums = try UUID.fetchAll(database, sql: """
             SELECT DISTINCT album_id FROM track JOIN edition ON edition.id = track.edition_id
             WHERE recording_id = ?
@@ -83,11 +83,11 @@ struct RatingStore: Sendable {
                 guard let albumID, let sessionID else { throw StoreError.unknownTarget }
                 try Self.validate(expected, sessionID: sessionID, slots: Self.slots(for: albumID, in: database))
             }
-            if insertionIndex != nil, albumID == nil || grade == nil || grade == old {
+            if insertionIndex != nil, albumID == nil || score == nil || score == old {
                 throw StoreError.invalidOrder
             }
-            guard old != grade else { return }
-            try Self.update(grade, for: recordingID, in: database)
+            guard old != score else { return }
+            try Self.update(score, for: recordingID, in: database)
             for album in albums {
                 let index = album == albumID ? insertionIndex : nil
                 try Self.move(recordingID, in: album, to: index, database: database)
@@ -97,14 +97,14 @@ struct RatingStore: Sendable {
                 UPDATE rating_session SET started_at = ? WHERE id = ? AND started_at IS NULL
                 """, arguments: [date.timeIntervalSince1970, sessionID])
             }
-            try Change(sessionID: sessionID, recordingID: recordingID, old: old, new: grade)
+            try Change(sessionID: sessionID, recordingID: recordingID, old: old, new: score)
                 .insert(at: date, in: database)
         }
     }
 
     func setOrder(
         _ positions: [AlbumRating.Position],
-        for grade: Grade,
+        for score: Score,
         albumID: UUID,
         expected: AlbumRating? = nil
     ) async throws {
@@ -114,7 +114,7 @@ struct RatingStore: Sendable {
             if let expected {
                 try Self.validate(expected, sessionID: session.decode(forColumn: "id"), slots: slots)
             }
-            let indices = slots.indices.filter { slots[$0].track.grade == grade }
+            let indices = slots.indices.filter { slots[$0].track.score == score }
             guard positions.count == indices.count else { throw StoreError.invalidOrder }
             var tier: [AlbumRating.Position: Slot] = [:]
             for index in indices {
@@ -138,12 +138,12 @@ struct RatingStore: Sendable {
                          arguments: [albumID])
     }
 
-    private static func update(_ grade: Grade?, for recordingID: UUID, in database: Database) throws {
-        if let grade {
+    private static func update(_ score: Score?, for recordingID: UUID, in database: Database) throws {
+        if let score {
             try database.execute(sql: """
             INSERT INTO recording_grade (recording_id, grade) VALUES (?, ?)
             ON CONFLICT(recording_id) DO UPDATE SET grade = excluded.grade
-            """, arguments: [recordingID, grade])
+            """, arguments: [recordingID, score])
         } else {
             try database.execute(sql: "DELETE FROM recording_grade WHERE recording_id = ?", arguments: [recordingID])
         }
@@ -152,8 +152,8 @@ struct RatingStore: Sendable {
     private struct Change {
         let sessionID: UUID?
         let recordingID: UUID?
-        let old: Grade?
-        let new: Grade?
+        let old: Score?
+        let new: Score?
 
         func insert(at date: Date, in database: Database) throws {
             try database.execute(sql: """
@@ -185,7 +185,7 @@ struct RatingStore: Sendable {
         return try rows.map { row in
             let track = try AlbumRating.Track(
                 disc: row.decode(forColumn: "disc"), position: row.decode(forColumn: "position"),
-                recordingID: row.decode(forColumn: "recording_id"), grade: row.decode(forColumn: "grade")
+                recordingID: row.decode(forColumn: "recording_id"), score: row.decode(forColumn: "grade")
             )
             return try Slot(track: track, occurrence: row.decode(forColumn: "occurrence"))
         }
@@ -196,7 +196,7 @@ struct RatingStore: Sendable {
         let moving = slots.filter { $0.track.recordingID == recordingID }.sorted { $0.occurrence < $1.occurrence }
         slots.removeAll { $0.track.recordingID == recordingID }
         if let index {
-            let tier = slots.indices.filter { slots[$0].track.grade == moving.first?.track.grade }
+            let tier = slots.indices.filter { slots[$0].track.score == moving.first?.track.score }
             guard (0 ... tier.count).contains(index) else { throw StoreError.invalidOrder }
             slots.insert(contentsOf: moving, at: index == tier.count ? slots.endIndex : tier[index])
         } else {
@@ -212,7 +212,7 @@ struct RatingStore: Sendable {
         INSERT INTO rating_order (album_id, recording_id, occurrence, position) VALUES (?, ?, ?, ?)
         """)
         var position = 0
-        for slot in slots where slot.track.grade != nil {
+        for slot in slots where slot.track.score != nil {
             position += 1
             try insert.execute(arguments: [albumID, slot.track.recordingID, slot.occurrence, position])
         }

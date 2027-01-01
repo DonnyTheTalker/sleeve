@@ -81,7 +81,7 @@ private struct ArtistAlbumRow: View {
 
     var body: some View {
         let label = album.year.map { "\(album.title), \($0)" } ?? album.title
-        let value = album.grade?.rawValue ?? "\(album.ratedCount)/\(album.trackCount)"
+        let value = album.score?.rawValue ?? "\(album.ratedCount)/\(album.trackCount)"
         Button { openAlbum(album.id) } label: {
             HStack(spacing: 12) {
                 Image(systemName: "opticaldisc")
@@ -127,14 +127,14 @@ private struct ArtistAlbumRow: View {
         .accessibilityIdentifier("library.album.\(album.id.uuidString)")
         .accessibilityLabel(label)
         .accessibilityValue(value)
-        .help(album.grade == nil ? "\(album.title): \(value) tracks rated" : "\(album.title): \(value)")
+        .help(album.score == nil ? "\(album.title): \(value) tracks rated" : "\(album.title): \(value)")
     }
 
     @ViewBuilder private var rating: some View {
-        if let grade = album.grade {
-            Text(grade.rawValue)
+        if let score = album.score {
+            Text(score.rawValue)
                 .font(.system(size: 17, weight: .heavy))
-                .foregroundStyle(tint(for: grade))
+                .foregroundStyle(tint(for: score))
         } else {
             ZStack {
                 Circle().strokeBorder(.white.opacity(0.35), lineWidth: 2)
@@ -152,8 +152,8 @@ private struct ArtistAlbumRow: View {
         }
     }
 
-    private func tint(for grade: Grade) -> Color {
-        switch grade {
+    private func tint(for score: Score) -> Color {
+        switch score {
         case .tierS: Color(red: 1.00, green: 0.33, blue: 0.25)
         case .tierA: Color(red: 1.00, green: 0.73, blue: 0.22)
         case .tierB: Color(red: 0.45, green: 0.87, blue: 0.65)

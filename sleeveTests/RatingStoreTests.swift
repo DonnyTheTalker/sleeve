@@ -33,43 +33,43 @@ final class RatingStoreTests {
     }
 
     @Test
-    func newAlbumHasUndatedUngradedOccurrencesInDiscOrder() async throws {
+    func newAlbumHasUndatedUnscoredOccurrencesInDiscOrder() async throws {
         let albumID = try await save([reprise, alternate, opening])
 
         let initial = try await rating(albumID)
         #expect(initial.startedAt == nil)
-        #expect(initial.grade == nil)
-        #expect(initial.tracks == [opening.graded(nil), alternate.graded(nil), reprise.graded(nil)])
+        #expect(initial.score == nil)
+        #expect(initial.tracks == [opening.scored(nil), alternate.scored(nil), reprise.scored(nil)])
     }
 
     @Test
-    func albumGradeIsIndependentAndClearingKeepsTheOriginalSession() async throws {
+    func albumScoreIsIndependentAndClearingKeepsTheOriginalSession() async throws {
         let albumID = try await save([opening])
         let initial = try await rating(albumID)
-        try await store.setAlbumGrade(nil, albumID: albumID, at: start)
-        try await store.setRecordingGrade(nil, recordingID: sharedID, albumID: albumID, at: start)
+        try await store.setAlbumScore(nil, albumID: albumID, at: start)
+        try await store.setRecordingScore(nil, recordingID: sharedID, albumID: albumID, at: start)
         #expect(try await rating(albumID) == initial)
 
-        try await store.setAlbumGrade(.tierA, albumID: albumID, at: later)
+        try await store.setAlbumScore(.tierA, albumID: albumID, at: later)
         try await reopen()
-        let graded = try await rating(albumID)
-        #expect(graded.sessionID == initial.sessionID)
-        #expect(graded.startedAt == later)
-        #expect(graded.grade == .tierA)
-        #expect(graded.tracks == initial.tracks)
+        let scored = try await rating(albumID)
+        #expect(scored.sessionID == initial.sessionID)
+        #expect(scored.startedAt == later)
+        #expect(scored.score == .tierA)
+        #expect(scored.tracks == initial.tracks)
 
         let next = later.addingTimeInterval(86400)
-        try await store.setAlbumGrade(.tierA, albumID: albumID, at: next)
-        try await store.setRecordingGrade(.tierB, recordingID: sharedID, albumID: albumID, at: next)
-        #expect(try await rating(albumID).grade == .tierA)
+        try await store.setAlbumScore(.tierA, albumID: albumID, at: next)
+        try await store.setRecordingScore(.tierB, recordingID: sharedID, albumID: albumID, at: next)
+        #expect(try await rating(albumID).score == .tierA)
         let clear = next.addingTimeInterval(1)
-        try await store.setAlbumGrade(nil, albumID: albumID, at: clear)
+        try await store.setAlbumScore(nil, albumID: albumID, at: clear)
         try await reopen()
         let cleared = try await rating(albumID)
         #expect(cleared.sessionID == initial.sessionID)
         #expect(cleared.startedAt == later)
-        #expect(cleared.grade == nil)
-        #expect(cleared.tracks == [opening.graded(.tierB)])
+        #expect(cleared.score == nil)
+        #expect(cleared.tracks == [opening.scored(.tierB)])
 
         let session = initial.sessionID
         let album = Change(session: session, recording: nil, old: nil, new: "A", time: later)
@@ -86,23 +86,23 @@ final class RatingStoreTests {
         let second = try await rating(linked)
         #expect(first.sessionID != second.sessionID)
 
-        try await store.setRecordingGrade(.tierB, recordingID: sharedID, albumID: original, at: start)
-        let graded = try await rating(original)
-        #expect(graded.startedAt == start)
-        #expect(graded.grade == nil)
-        #expect(graded.tracks == [opening.graded(.tierB), reprise.graded(.tierB), alternate.graded(nil)])
-        #expect(try await store.grade(for: alternate.recording.id) == nil)
-        #expect(try await rating(linked).tracks == [opening.graded(.tierB), alternate.graded(nil)])
+        try await store.setRecordingScore(.tierB, recordingID: sharedID, albumID: original, at: start)
+        let scored = try await rating(original)
+        #expect(scored.startedAt == start)
+        #expect(scored.score == nil)
+        #expect(scored.tracks == [opening.scored(.tierB), reprise.scored(.tierB), alternate.scored(nil)])
+        #expect(try await store.score(for: alternate.recording.id) == nil)
+        #expect(try await rating(linked).tracks == [opening.scored(.tierB), alternate.scored(nil)])
         #expect(try await rating(linked).startedAt == nil)
 
-        try await store.setRecordingGrade(.tierA, recordingID: sharedID, at: later)
-        #expect(try await store.grade(for: sharedID) == .tierA)
-        let updated = [opening.graded(.tierA), reprise.graded(.tierA), alternate.graded(nil)]
+        try await store.setRecordingScore(.tierA, recordingID: sharedID, at: later)
+        #expect(try await store.score(for: sharedID) == .tierA)
+        let updated = [opening.scored(.tierA), reprise.scored(.tierA), alternate.scored(nil)]
         #expect(try await rating(original).tracks == updated)
-        #expect(try await rating(linked).tracks == [opening.graded(.tierA), alternate.graded(nil)])
+        #expect(try await rating(linked).tracks == [opening.scored(.tierA), alternate.scored(nil)])
         let clear = later.addingTimeInterval(1)
-        try await store.setRecordingGrade(nil, recordingID: sharedID, at: clear)
-        #expect(try await store.grade(for: sharedID) == nil)
+        try await store.setRecordingScore(nil, recordingID: sharedID, at: clear)
+        #expect(try await store.score(for: sharedID) == nil)
         #expect(try await rating(linked) == second)
         let cleared = try await rating(original)
         #expect(cleared.startedAt == start)
@@ -115,7 +115,7 @@ final class RatingStoreTests {
     }
 
     @Test
-    func inheritedGradesStayUndatedUntilClearedOnTheAlbum() async throws {
+    func inheritedScoresStayUndatedUntilClearedOnTheAlbum() async throws {
         let recordings = [alternate.recording, opening.recording]
         try await queue.write { database in
             for recording in recordings {
@@ -123,30 +123,30 @@ final class RatingStoreTests {
                                      arguments: [recording.id, recording.title])
             }
         }
-        try await store.setRecordingGrade(.tierS, recordingID: alternate.recording.id, at: start)
-        try await store.setRecordingGrade(.tierS, recordingID: sharedID, at: later)
+        try await store.setRecordingScore(.tierS, recordingID: alternate.recording.id, at: start)
+        try await store.setRecordingScore(.tierS, recordingID: sharedID, at: later)
         let first = Change(session: nil, recording: alternate.recording.id, old: nil, new: "S", time: start)
         let second = Change(session: nil, recording: sharedID, old: nil, new: "S", time: later)
         let albumID = try await save([reprise, alternate, opening])
         try await reopen()
         let inherited = try await rating(albumID)
         #expect(inherited.startedAt == nil)
-        #expect(inherited.grade == nil)
-        #expect(inherited.tracks == [opening.graded(.tierS), alternate.graded(.tierS), reprise.graded(.tierS)])
+        #expect(inherited.score == nil)
+        #expect(inherited.tracks == [opening.scored(.tierS), alternate.scored(.tierS), reprise.scored(.tierS)])
 
         try await store.setOrder([reprise.slot, alternate.slot, opening.slot], for: .tierS, albumID: albumID)
-        try await store.setRecordingGrade(.tierS, recordingID: sharedID, albumID: albumID, at: later)
+        try await store.setRecordingScore(.tierS, recordingID: sharedID, albumID: albumID, at: later)
         try await reopen()
         let reordered = try await rating(albumID)
-        #expect(reordered.tracks == [reprise.graded(.tierS), alternate.graded(.tierS), opening.graded(.tierS)])
+        #expect(reordered.tracks == [reprise.scored(.tierS), alternate.scored(.tierS), opening.scored(.tierS)])
         #expect(reordered.startedAt == nil)
         #expect(try await changes() == [first, second])
 
         let clear = later.addingTimeInterval(1)
-        try await store.setRecordingGrade(nil, recordingID: sharedID, albumID: albumID, at: clear)
+        try await store.setRecordingScore(nil, recordingID: sharedID, albumID: albumID, at: clear)
         let cleared = try await rating(albumID)
         #expect(cleared.startedAt == clear)
-        #expect(cleared.tracks == [alternate.graded(.tierS), opening.graded(nil), reprise.graded(nil)])
+        #expect(cleared.tracks == [alternate.scored(.tierS), opening.scored(nil), reprise.scored(nil)])
         let removed = Change(session: inherited.sessionID, recording: sharedID, old: "S", new: nil, time: clear)
         #expect(try await changes() == [first, second, removed])
     }
@@ -156,19 +156,19 @@ final class RatingStoreTests {
         let top = StoredAlbum.Track(disc: 1, position: 2, recording: Self.recording())
         let original = try await save([opening, top, alternate, reprise, closing])
         let linked = try await save([opening, alternate, closing])
-        try await store.setRecordingGrade(.tierS, recordingID: top.recording.id, at: start)
-        try await store.setRecordingGrade(.tierA, recordingID: alternate.recording.id, at: start)
-        try await store.setRecordingGrade(.tierA, recordingID: closing.recording.id, at: start)
-        try await store.setRecordingGrade(.tierD, recordingID: sharedID, at: start)
+        try await store.setRecordingScore(.tierS, recordingID: top.recording.id, at: start)
+        try await store.setRecordingScore(.tierA, recordingID: alternate.recording.id, at: start)
+        try await store.setRecordingScore(.tierA, recordingID: closing.recording.id, at: start)
+        try await store.setRecordingScore(.tierD, recordingID: sharedID, at: start)
         try await store.setOrder([closing.slot, alternate.slot], for: .tierA, albumID: linked)
 
-        try await store.setRecordingGrade(
+        try await store.setRecordingScore(
             .tierA, recordingID: sharedID, albumID: original, insertionIndex: 1, at: later
         )
-        let inserted = [alternate, opening, reprise, closing].map { $0.graded(.tierA) }
-        let remaining = [closing.graded(.tierA), alternate.graded(.tierA)]
-        let appended = remaining + [opening.graded(.tierA)]
-        #expect(try await rating(original).tracks == [top.graded(.tierS)] + inserted)
+        let inserted = [alternate, opening, reprise, closing].map { $0.scored(.tierA) }
+        let remaining = [closing.scored(.tierA), alternate.scored(.tierA)]
+        let appended = remaining + [opening.scored(.tierA)]
+        #expect(try await rating(original).tracks == [top.scored(.tierS)] + inserted)
         #expect(try await rating(linked).tracks == appended)
         #expect(try await rating(linked).startedAt == nil)
         #expect(try await changes().count == 5)
@@ -176,12 +176,12 @@ final class RatingStoreTests {
         let order = [reprise.slot, closing.slot, opening.slot, alternate.slot]
         try await store.setOrder(order, for: .tierA, albumID: original)
         #expect(try await rating(linked).tracks == appended)
-        try await store.setRecordingGrade(.tierC, recordingID: sharedID, at: later)
-        let moved = [top.graded(.tierS)] + remaining + [opening.graded(.tierC), reprise.graded(.tierC)]
+        try await store.setRecordingScore(.tierC, recordingID: sharedID, at: later)
+        let moved = [top.scored(.tierS)] + remaining + [opening.scored(.tierC), reprise.scored(.tierC)]
         #expect(try await rating(original).tracks == moved)
-        try await store.setRecordingGrade(.tierA, recordingID: sharedID, at: later)
+        try await store.setRecordingScore(.tierA, recordingID: sharedID, at: later)
         try await reopen()
-        #expect(try await rating(original).tracks == [top.graded(.tierS)] + appended + [reprise.graded(.tierA)])
+        #expect(try await rating(original).tracks == [top.scored(.tierS)] + appended + [reprise.scored(.tierA)])
         #expect(try await rating(linked).tracks == appended)
         #expect(try await changes().count == 7)
     }
@@ -191,33 +191,33 @@ final class RatingStoreTests {
         var tier = empty ? [] : [alternate]
         let original = try await save([reprise, closing, opening] + tier)
         let linked = try await save([opening, alternate])
-        try await store.setRecordingGrade(.tierA, recordingID: alternate.recording.id, at: start)
-        try await store.setRecordingGrade(.tierC, recordingID: closing.recording.id, at: start)
-        try await store.setRecordingGrade(.tierD, recordingID: sharedID, at: start)
+        try await store.setRecordingScore(.tierA, recordingID: alternate.recording.id, at: start)
+        try await store.setRecordingScore(.tierC, recordingID: closing.recording.id, at: start)
+        try await store.setRecordingScore(.tierD, recordingID: sharedID, at: start)
         let session = try await rating(original).sessionID
         let history = try await changes()
 
-        try await store.setRecordingGrade(
+        try await store.setRecordingScore(
             .tierA, recordingID: sharedID, albumID: original, insertionIndex: index, at: later
         )
         try await reopen()
         tier.insert(contentsOf: [opening, reprise], at: index)
-        let expected = tier.map { $0.graded(.tierA) } + [closing.graded(.tierC)]
+        let expected = tier.map { $0.scored(.tierA) } + [closing.scored(.tierC)]
         #expect(try await rating(original).tracks == expected)
-        #expect(try await rating(linked).tracks == [alternate.graded(.tierA), opening.graded(.tierA)])
+        #expect(try await rating(linked).tracks == [alternate.scored(.tierA), opening.scored(.tierA)])
         let move = Change(session: session, recording: sharedID, old: "D", new: "A", time: later)
         #expect(try await changes() == history + [move])
     }
 
     @Test
-    func gradesSortInTierOrderWithUngradedLast() async throws {
+    func scoresSortInTierOrderWithUnscoredLast() async throws {
         let tracks = (1 ... 6).map { StoredAlbum.Track(disc: 1, position: $0, recording: Self.recording()) }
         let albumID = try await save(tracks)
-        for (track, grade) in zip(tracks.dropFirst(), [Grade.tierD, .tierC, .tierB, .tierA, .tierS]) {
-            try await store.setRecordingGrade(grade, recordingID: track.recording.id, at: start)
+        for (track, score) in zip(tracks.dropFirst(), [Score.tierD, .tierC, .tierB, .tierA, .tierS]) {
+            try await store.setRecordingScore(score, recordingID: track.recording.id, at: start)
         }
-        let grades = try await rating(albumID).tracks.map(\.grade)
-        #expect(grades == [.tierS, .tierA, .tierB, .tierC, .tierD, nil])
+        let scores = try await rating(albumID).tracks.map(\.score)
+        #expect(scores == [.tierS, .tierA, .tierB, .tierC, .tierD, nil])
     }
 }
 
@@ -231,17 +231,17 @@ extension RatingStoreTests {
         let missing = UUID()
         #expect(try await store.rating(for: missing) == nil)
         await #expect(throws: (any Error).self) {
-            try await store.setAlbumGrade(nil, albumID: missing, at: start)
+            try await store.setAlbumScore(nil, albumID: missing, at: start)
         }
         await #expect(throws: (any Error).self) {
-            try await store.setRecordingGrade(nil, recordingID: missing, at: start)
+            try await store.setRecordingScore(nil, recordingID: missing, at: start)
         }
         await #expect(throws: (any Error).self) {
             try await store.setOrder([], for: .tierA, albumID: missing)
         }
-        for grade in [nil, Grade.tierB] {
+        for score in [nil, Score.tierB] {
             await #expect(throws: (any Error).self) {
-                try await store.setRecordingGrade(grade, recordingID: sharedID, albumID: otherID, at: start)
+                try await store.setRecordingScore(score, recordingID: sharedID, albumID: otherID, at: start)
             }
         }
         #expect(try await rating(albumID) == before)
@@ -252,24 +252,24 @@ extension RatingStoreTests {
     @Test
     func invalidInsertionsAndPermutationsLeaveBothTiersIntact() async throws {
         let albumID = try await save([opening, alternate, reprise])
-        try await store.setRecordingGrade(.tierS, recordingID: sharedID, at: start)
-        try await store.setRecordingGrade(.tierB, recordingID: alternate.recording.id, at: start)
+        try await store.setRecordingScore(.tierS, recordingID: sharedID, at: start)
+        try await store.setRecordingScore(.tierB, recordingID: alternate.recording.id, at: start)
         let before = try await rating(albumID)
         let history = try await changes()
         for index in [-1, 2] {
             await #expect(throws: (any Error).self) {
-                try await store.setRecordingGrade(
+                try await store.setRecordingScore(
                     .tierB, recordingID: sharedID, albumID: albumID, insertionIndex: index, at: later
                 )
             }
         }
         await #expect(throws: (any Error).self) {
-            try await store.setRecordingGrade(.tierB, recordingID: sharedID, insertionIndex: 0, at: later)
+            try await store.setRecordingScore(.tierB, recordingID: sharedID, insertionIndex: 0, at: later)
         }
-        for grade in [nil, Grade.tierS] {
+        for score in [nil, Score.tierS] {
             await #expect(throws: (any Error).self) {
-                try await store.setRecordingGrade(
-                    grade, recordingID: sharedID, albumID: albumID, insertionIndex: 0, at: later
+                try await store.setRecordingScore(
+                    score, recordingID: sharedID, albumID: albumID, insertionIndex: 0, at: later
                 )
             }
         }
@@ -285,16 +285,16 @@ extension RatingStoreTests {
     }
 
     @Test(arguments: [true, false])
-    func failedHistoryInsertRollsBackGradesOrdersAndSession(gradingAlbum: Bool) async throws {
+    func failedHistoryInsertRollsBackScoresOrdersAndSession(scoringAlbum: Bool) async throws {
         let original = try await save([opening, alternate, reprise])
         let linked = try await save([opening, alternate])
-        try await store.setRecordingGrade(.tierB, recordingID: sharedID, at: start)
-        try await store.setRecordingGrade(.tierB, recordingID: alternate.recording.id, at: start)
+        try await store.setRecordingScore(.tierB, recordingID: sharedID, at: start)
+        try await store.setRecordingScore(.tierB, recordingID: alternate.recording.id, at: start)
         try await store.setOrder([reprise.slot, alternate.slot, opening.slot], for: .tierB, albumID: original)
         let first = try await rating(original)
         let second = try await rating(linked)
         let history = try await changes()
-        try #require(first.grade == nil && first.startedAt == nil)
+        try #require(first.score == nil && first.startedAt == nil)
 
         try await queue.write { database in
             try database.execute(sql: """
@@ -305,15 +305,15 @@ extension RatingStoreTests {
             """)
         }
         let failure = await #expect(throws: DatabaseError.self) {
-            if gradingAlbum {
-                try await store.setAlbumGrade(.tierA, albumID: original, at: later)
+            if scoringAlbum {
+                try await store.setAlbumScore(.tierA, albumID: original, at: later)
             } else {
-                try await store.setRecordingGrade(.tierA, recordingID: sharedID, albumID: original, at: later)
+                try await store.setRecordingScore(.tierA, recordingID: sharedID, albumID: original, at: later)
             }
         }
         #expect(failure?.message == "history write failed")
         try await reopen()
-        #expect(try await store.grade(for: sharedID) == .tierB)
+        #expect(try await store.score(for: sharedID) == .tierB)
         #expect(try await rating(original) == first)
         #expect(try await rating(linked) == second)
         #expect(try await changes() == history)
@@ -370,7 +370,7 @@ private extension RatingStoreTests {
 private extension StoredAlbum.Track {
     var slot: AlbumRating.Position { AlbumRating.Position(disc: disc, position: position) }
 
-    func graded(_ grade: Grade?) -> AlbumRating.Track {
-        AlbumRating.Track(disc: disc, position: position, recordingID: recording.id, grade: grade)
+    func scored(_ score: Score?) -> AlbumRating.Track {
+        AlbumRating.Track(disc: disc, position: position, recordingID: recording.id, score: score)
     }
 }

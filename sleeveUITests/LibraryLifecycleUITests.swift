@@ -14,18 +14,18 @@
         }
 
         @MainActor
-        func testReopensAlbumGradesAndManualOrderAfterQuit() throws {
+        func testReopensAlbumScoresAndManualOrderAfterQuit() throws {
             let original = try createLibrary(seedAlbum: true)
             checkTile("0/3", "0/2", filter: "", capture: "Artists before rating")
             openAlbum(.soundLines)
-            XCTAssertTrue(window.buttons["album.grade.?"].isSelected)
+            XCTAssertTrue(window.buttons["album.score.?"].isSelected)
             XCTAssertTrue(window.staticTexts["0/3 rated"].exists)
             capture("Unrated album")
 
             try useEnglishKeyboard()
-            setAlbumGrade("A")
-            gradeTrackS(1)
-            gradeTrackS(2)
+            setAlbumScore("A")
+            scoreTrackS(1)
+            scoreTrackS(2)
             XCTAssertLessThan(track(1).frame.midY, track(2).frame.midY)
             app.typeKey(.upArrow, modifierFlags: .option)
             checkSavedRatings()
@@ -44,32 +44,32 @@
             try filterPaperCoast()
 
             openAlbum(.soundLines)
-            gradeTrackS(1)
+            scoreTrackS(1)
             backToArtists()
             checkTile("1/3", "0/2", filter: "coast", capture: "Track progress")
 
             openAlbum(.soundLines)
-            setAlbumGrade("A")
+            setAlbumScore("A")
             backToArtists()
-            checkTile("A", "0/2", filter: "coast", capture: "Grade replaces progress")
+            checkTile("A", "0/2", filter: "coast", capture: "Score replaces progress")
 
             openAlbum(.soundLines)
-            XCTAssertTrue(window.buttons["album.grade.A"].isSelected)
-            setAlbumGrade("?")
+            XCTAssertTrue(window.buttons["album.score.A"].isSelected)
+            setAlbumScore("?")
             backToArtists()
-            checkTile("1/3", "0/2", filter: "coast", capture: "Cleared grade restores progress")
+            checkTile("1/3", "0/2", filter: "coast", capture: "Cleared score restores progress")
 
             openAlbum(.across)
-            XCTAssertTrue(window.buttons["album.grade.?"].isSelected)
+            XCTAssertTrue(window.buttons["album.score.?"].isSelected)
             XCTAssertTrue(window.staticTexts["0/2 rated"].exists)
-            setAlbumGrade("B")
-            capture("Second album graded")
+            setAlbumScore("B")
+            capture("Second album scored")
             backToArtists()
-            checkTile("1/3", "B", filter: "coast", capture: "Independent grades")
+            checkTile("1/3", "B", filter: "coast", capture: "Independent scores")
             try quitAndReopen(original)
-            checkTile("1/3", "B", filter: "", capture: "Progress and grade after reopen")
+            checkTile("1/3", "B", filter: "", capture: "Progress and score after reopen")
             openAlbum(.across)
-            XCTAssertTrue(window.buttons["album.grade.B"].isSelected)
+            XCTAssertTrue(window.buttons["album.score.B"].isSelected)
             XCTAssertTrue(window.staticTexts["0/2 rated"].exists)
             backToArtists()
             XCTAssertTrue(window.staticTexts["Signal Tower"].waitForExistence(timeout: 5))
@@ -149,7 +149,7 @@
             app.buttons["manual.save"].click()
             checkManualTracks()
             capture("Manual saved")
-            gradeTrackS(1)
+            scoreTrackS(1)
             backToArtists()
             XCTAssertTrue(window.staticTexts["iris"].waitForExistence(timeout: 5))
             capture("Manual nonempty")
@@ -340,7 +340,7 @@
 
         func openAlbum(_ album: Album) {
             window.buttons[album.identifier].click()
-            XCTAssertTrue(window.buttons["album.grade.A"].wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertTrue(window.buttons["album.score.A"].wait(for: \.isHittable, toEqual: true, timeout: 10))
             XCTAssertTrue(window.staticTexts[album.rawValue].exists)
         }
 
@@ -350,35 +350,35 @@
             back.click()
         }
 
-        func setAlbumGrade(_ value: String) {
-            let grade = window.buttons["album.grade.\(value)"]
-            grade.click()
-            XCTAssertTrue(grade.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        func setAlbumScore(_ value: String) {
+            let score = window.buttons["album.score.\(value)"]
+            score.click()
+            XCTAssertTrue(score.wait(for: \.isSelected, toEqual: true, timeout: 5))
         }
 
         func track(_ position: Int) -> XCUIElement {
             tracks.buttons["album.track.1.\(position)"]
         }
 
-        func gradeTrackS(_ position: Int) {
+        func scoreTrackS(_ position: Int) {
             let row = track(position)
             if !row.isHittable {
                 tracks.scroll(byDeltaX: 0, deltaY: tracks.frame.midY - row.frame.midY)
             }
             XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
             row.click()
-            let choice = app.buttons["track.grade.S"]
+            let choice = app.buttons["track.score.S"]
             XCTAssertTrue(choice.wait(for: \.isHittable, toEqual: true, timeout: 5))
             choice.click()
             XCTAssertTrue(choice.waitForNonExistence(timeout: 5))
-            let graded = NSPredicate(format: "value == %@", "Disc 1, track \(position), S")
-            wait(for: [XCTNSPredicateExpectation(predicate: graded, object: row)], timeout: 5)
+            let scored = NSPredicate(format: "value == %@", "Disc 1, track \(position), S")
+            wait(for: [XCTNSPredicateExpectation(predicate: scored, object: row)], timeout: 5)
         }
 
         func checkSavedRatings() {
             let top = tracks.buttons.element(boundBy: 0)
             XCTAssertTrue(top.wait(for: \.identifier, toEqual: track(2).identifier, timeout: 5))
-            XCTAssertTrue(window.buttons["album.grade.A"].isSelected)
+            XCTAssertTrue(window.buttons["album.score.A"].isSelected)
             XCTAssertTrue(window.staticTexts["2/3 rated"].exists)
             for (position, title) in [(1, "Blue Hour"), (2, "High Water")] {
                 let row = track(position)

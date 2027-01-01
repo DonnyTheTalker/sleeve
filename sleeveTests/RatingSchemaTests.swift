@@ -20,7 +20,7 @@ final class RatingSchemaTests {
         try? FileManager.default.removeItem(at: package)
     }
 
-    private func albumWithInheritedGrades() async throws -> StoredAlbum {
+    private func albumWithInheritedScores() async throws -> StoredAlbum {
         let unrated = StoredAlbum.Recording(id: UUID(), title: "Break", durationSeconds: nil, credits: [])
         try await queue.write { [repeated, middle] database in
             for recording in [repeated, middle] {
@@ -43,8 +43,8 @@ final class RatingSchemaTests {
     }
 
     @Test
-    func inheritsOnlyGradedOccurrencesInDiscOrderWithoutStartingSession() async throws {
-        let album = try await albumWithInheritedGrades()
+    func inheritsOnlyScoredOccurrencesInDiscOrderWithoutStartingSession() async throws {
+        let album = try await albumWithInheritedScores()
         try await AlbumStore(writer: queue).insert(album)
         try await queue.read { [repeated, middle] database in
             let sessionID = try UUID.fetchOne(database, sql: """
@@ -63,7 +63,7 @@ final class RatingSchemaTests {
 
     @Test
     func failedOrderInsertRollsBackAlbumAndSession() async throws {
-        let album = try await albumWithInheritedGrades()
+        let album = try await albumWithInheritedScores()
         try await queue.write { database in
             try database.execute(sql: """
             CREATE TEMP TRIGGER fail_order BEFORE INSERT ON rating_order

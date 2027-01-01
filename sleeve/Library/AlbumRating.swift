@@ -1,6 +1,6 @@
 import Foundation
 
-enum Grade: String, Sendable {
+enum Score: String, Sendable {
     case tierS = "S"
     case tierA = "A"
     case tierB = "B"
@@ -11,14 +11,14 @@ enum Grade: String, Sendable {
 struct AlbumRating: Equatable, Sendable {
     let sessionID: UUID
     let startedAt: Date?
-    let grade: Grade?
+    let score: Score?
     let tracks: [Track]
 
     struct Track: Equatable, Sendable {
         let disc: Int
         let position: Int
         let recordingID: UUID
-        let grade: Grade?
+        let score: Score?
     }
 
     struct Position: Hashable, Sendable {

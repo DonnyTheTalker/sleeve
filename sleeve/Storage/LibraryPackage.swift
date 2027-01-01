@@ -30,7 +30,7 @@ enum LibraryPackage {
     enum Format: String, CaseIterable {
         case schema = "schema_version"
         case package = "package_version"
-        case gradeChange = "grade_change_version"
+        case scoreChange = "grade_change_version"
         case ratingSnapshot = "rating_snapshot_version"
     }
 

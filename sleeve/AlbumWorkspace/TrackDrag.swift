@@ -2,22 +2,22 @@ import AppKit
 import SwiftUI
 
 enum TrackRowID: Hashable {
-    case header(Grade?)
+    case header(Score?)
     case track(AlbumRating.Position)
 }
 
 private struct TrackDropRegion: Equatable {
-    let grade: Grade?
+    let score: Score?
     let frame: CGRect
 }
 
 @MainActor
 extension View {
-    func trackDropRegion(_ id: TrackRowID, grade: Grade?, in drag: TrackDrag) -> some View {
+    func trackDropRegion(_ id: TrackRowID, score: Score?, in drag: TrackDrag) -> some View {
         let space = drag.content
         // Measure in content coordinates so scrolling only changes one offset.
         return onGeometryChange(for: TrackDropRegion.self) { proxy in
-            TrackDropRegion(grade: grade, frame: proxy.frame(in: .named(space)))
+            TrackDropRegion(score: score, frame: proxy.frame(in: .named(space)))
         } action: { region in
             drag.regions[id] = region
         }
@@ -69,20 +69,20 @@ final class TrackDrag {
         return (index, CGRect(x: CGFloat(index) * width, y: top, width: width, height: barHeight))
     }
 
-    func hit(at point: CGPoint, grades: [Grade?]) -> Hit? {
+    func hit(at point: CGPoint, scores: [Score?]) -> Hit? {
         guard let scroll, CGRect(origin: .zero, size: scroll.containerSize).contains(point) else { return nil }
-        if let cell = barCell(at: point, count: grades.count) {
+        if let cell = barCell(at: point, count: scores.count) {
             guard barGuard?.blocks(point) != true else { return nil }
-            return Hit(target: .tier(grades[cell.index]), frame: nil)
+            return Hit(target: .tier(scores[cell.index]), frame: nil)
         }
         let offset = scroll.contentOffset.y
         let local = CGPoint(x: point.x, y: point.y + offset)
         guard let (id, region) = regions.first(where: { $0.value.frame.contains(local) }) else { return nil }
         let frame = region.frame.offsetBy(dx: 0, dy: -offset)
-        guard case let .track(slot) = id, let grade = region.grade else {
-            return Hit(target: .tier(region.grade), frame: frame)
+        guard case let .track(slot) = id, let score = region.score else {
+            return Hit(target: .tier(region.score), frame: frame)
         }
-        let target: TrackDropTarget = point.y < frame.midY ? .before(grade, slot) : .after(grade, slot)
+        let target: TrackDropTarget = point.y < frame.midY ? .before(score, slot) : .after(score, slot)
         return Hit(target: target, frame: frame)
     }
 
@@ -138,8 +138,8 @@ struct TrackDragGesture: ViewModifier {
                     .onEnded { value in
                         defer { drag.reset() }
                         guard !model.isBusy, let source = drag.source else { return }
-                        let grades = model.sections.map(\.grade)
-                        guard let hit = drag.hit(at: value.location, grades: grades) else { return }
+                        let scores = model.sections.map(\.score)
+                        guard let hit = drag.hit(at: value.location, scores: scores) else { return }
                         model.submitDrop(source, on: hit.target)
                     }
             )

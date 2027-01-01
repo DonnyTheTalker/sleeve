@@ -81,7 +81,7 @@ struct AlbumWorkspaceView: View {
                     .background(.white.opacity(0.03))
                     .overlay(alignment: .trailing) { Divider() }
             }
-            AlbumGradeView(model: model, image: cover(model.selectedIndex), narrow: narrow, compact: compact)
+            AlbumScoreView(model: model, image: cover(model.selectedIndex), narrow: narrow, compact: compact)
                 .frame(width: narrow ? nil : albumWidth)
                 .padding(narrow ? [] : [.leading, .vertical], gap)
             AlbumTracksView(model: model, compact: compact)
@@ -196,8 +196,8 @@ struct AlbumWorkspaceView: View {
                 }
                 Spacer(minLength: 6)
                 if let rating = model.rating(at: index) {
-                    if let grade = rating.grade {
-                        GradeChip(grade: grade, size: 23)
+                    if let score = rating.score {
+                        ScoreChip(score: score, size: 23)
                     } else {
                         Text("\(model.ratedCount(at: index))/\(rating.tracks.count)")
                             .foregroundStyle(.white.opacity(0.74))

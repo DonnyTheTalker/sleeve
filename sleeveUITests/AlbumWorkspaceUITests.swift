@@ -6,7 +6,7 @@
         @MainActor lazy var app = XCUIApplication()
         @MainActor lazy var window = app.windows.firstMatch
         @MainActor lazy var tracks = window.scrollViews["album.tracks"]
-        let grades = ["S", "A", "B", "C", "D", "?"]
+        let scores = ["S", "A", "B", "C", "D", "?"]
 
         @MainActor
         override func setUp() async throws {
@@ -20,11 +20,11 @@
                 resize(to: CGSize(width: 900, height: 600))
             }
             XCTAssertTrue(window.buttons["album.select.1"].waitForExistence(timeout: 3))
-            XCTAssertTrue(grade("?").wait(for: \.isEnabled, toEqual: true, timeout: 5))
+            XCTAssertTrue(score("?").wait(for: \.isEnabled, toEqual: true, timeout: 5))
         }
 
         @MainActor
-        func testAlbumGradeIsIndependentOfTracksAndOtherAlbums() throws {
+        func testAlbumScoreIsIndependentOfTracksAndOtherAlbums() throws {
             XCTAssertTrue(window.staticTexts["Tidal Print"].exists)
             XCTAssertTrue(window.staticTexts["2016"].exists)
             XCTAssertTrue(window.staticTexts["0/5 rated"].exists)
@@ -34,7 +34,7 @@
             }
             XCTAssertEqual(headers, ["S", "A", "B", "C", "D", "Unrated tracks"])
             XCTAssertEqual(tracks.buttons.allElementsBoundByIndex.map { buttonName($0) }, titles)
-            checkGrade("?", named: "Initial")
+            checkScore("?", named: "Initial")
             try checkHeaderBands()
             checkNavigation()
 
@@ -42,12 +42,12 @@
                 selectLongAlbum()
                 window.buttons["album.select.0"].click()
                 XCTAssertTrue(window.staticTexts["0/5 rated"].waitForExistence(timeout: 3))
-                checkGrade(value, named: "Returned - \(value)")
+                checkScore(value, named: "Returned - \(value)")
             }
 
             for value in ["A", "C", "?", "S", "D", "?"] {
-                grade(value).click()
-                checkGrade(value, named: "Album grade - \(value)")
+                score(value).click()
+                checkScore(value, named: "Album score - \(value)")
                 XCTAssertTrue(window.staticTexts["0/5 rated"].exists)
                 if value == "C" || value == "?" { revisit(expecting: value) }
             }
@@ -64,8 +64,8 @@
             XCTAssertTrue(window.staticTexts["0/5 rated"].waitForExistence(timeout: 3))
             XCTAssertTrue(window.buttons["album.select.0"].isSelected)
             checkNavigation()
-            grade("A").click()
-            XCTAssertTrue(grade("A").wait(for: \.isSelected, toEqual: true, timeout: 3))
+            score("A").click()
+            XCTAssertTrue(score("A").wait(for: \.isSelected, toEqual: true, timeout: 3))
 
             resize(to: CGSize(width: 360, height: 480))
             XCTAssertLessThan(window.frame.height, 540)
@@ -75,29 +75,29 @@
             menu.click()
             app.menuItems["Where the Last Ferries Disappear Beyond the Breakwater"].click()
             XCTAssertTrue(window.staticTexts["5/24 rated"].waitForExistence(timeout: 3))
-            checkGrade("B", named: "Menu - switched to B")
+            checkScore("B", named: "Menu - switched to B")
             menu.click()
             app.menuItems["Tidal Print"].click()
             XCTAssertTrue(window.staticTexts["0/5 rated"].waitForExistence(timeout: 3))
-            checkGrade("A", named: "Menu - returned to A")
+            checkScore("A", named: "Menu - returned to A")
             resize(to: original)
         }
 
         @MainActor
-        func testSwitchingAlbumsClearsTheGradeFocusRing() throws {
-            let initial = checkGrade("?", named: "Focus - initial")
-            XCTAssertEqual(try focusedGrades(in: initial), [])
-            grade("A").click()
-            let clicked = checkGrade("A", named: "Focus - clicked A")
-            XCTAssertEqual(try focusedGrades(in: clicked), ["A"])
+        func testSwitchingAlbumsClearsTheScoreFocusRing() throws {
+            let initial = checkScore("?", named: "Focus - initial")
+            XCTAssertEqual(try focusedScores(in: initial), [])
+            score("A").click()
+            let clicked = checkScore("A", named: "Focus - clicked A")
+            XCTAssertEqual(try focusedScores(in: clicked), ["A"])
             selectLongAlbum()
-            let switched = checkGrade("B", named: "Focus - switched to B")
-            let carried = try focusedGrades(in: switched)
+            let switched = checkScore("B", named: "Focus - switched to B")
+            let carried = try focusedScores(in: switched)
             window.buttons["album.select.0"].click()
             XCTAssertTrue(window.staticTexts["0/5 rated"].waitForExistence(timeout: 3))
-            let returned = checkGrade("A", named: "Focus - returned to A")
+            let returned = checkScore("A", named: "Focus - returned to A")
             XCTAssertEqual(carried, [], "Focus carried to the second album")
-            XCTAssertEqual(try focusedGrades(in: returned), [], "Focus carried back to the first album")
+            XCTAssertEqual(try focusedScores(in: returned), [], "Focus carried back to the first album")
         }
 
         @MainActor
@@ -113,7 +113,7 @@
             let name = "Album workspace"
             let workspace = window.children(matching: .group).children(matching: .group)[name]
             XCTAssertTrue(workspace.exists)
-            let controls = grades.map { "album.grade.\($0)" }
+            let controls = scores.map { "album.score.\($0)" }
                 + ["album.select.0", "album.select.1"]
             for control in controls {
                 XCTAssertFalse(workspace.buttons[control].label.isEmpty, control)
@@ -140,19 +140,19 @@
         }
 
         @MainActor
-        func testSpaceActivatesTheFocusedGradeAndRelaunchResetsTheDemo() throws {
-            grade("A").click()
-            checkGrade("A", named: "Before Tab")
+        func testSpaceActivatesTheFocusedScoreAndRelaunchResetsTheDemo() throws {
+            score("A").click()
+            checkScore("A", named: "Before Tab")
             app.typeKey(.tab, modifierFlags: [])
-            XCTAssertEqual(try focusedGrades(in: attach("Keyboard focus")), ["B"])
+            XCTAssertEqual(try focusedScores(in: attach("Keyboard focus")), ["B"])
             app.typeKey(.space, modifierFlags: [])
-            checkGrade("B", named: "After Space")
+            checkScore("B", named: "After Space")
 
             app.terminate()
             app.launch()
             XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
             XCTAssertTrue(window.staticTexts["0/5 rated"].waitForExistence(timeout: 5))
-            checkGrade("?", named: "Relaunched")
+            checkScore("?", named: "Relaunched")
         }
 
         @MainActor
@@ -168,7 +168,7 @@
             let original = window.frame.size
             if wide {
                 XCTAssertGreaterThanOrEqual(original.width, 1080)
-                XCTAssertLessThan(window.buttons["album.select.0"].frame.maxX, grade("S").frame.minX)
+                XCTAssertLessThan(window.buttons["album.select.0"].frame.maxX, score("S").frame.minX)
             }
             // Keep the compact viewport short enough not to reach the end of the list.
             let height = min(768, original.height)
@@ -187,10 +187,10 @@
                 attach("Reading - \(offsets.count + 1) - \(Int(width))")
                 offsets.append(offset())
                 if width == 390 {
-                    XCTAssertGreaterThan(tracks.frame.minY, grade("S").frame.maxY)
+                    XCTAssertGreaterThan(tracks.frame.minY, score("S").frame.maxY)
                 } else if width == 900 {
                     XCTAssertLessThan(window.buttons["album.select.0"].frame.maxY, tracks.frame.minY)
-                    XCTAssertGreaterThan(tracks.frame.minX, grade("?").frame.maxX)
+                    XCTAssertGreaterThan(tracks.frame.minX, score("?").frame.maxX)
                 }
                 XCTAssertGreaterThan(track(12, disc: 2, named: "Terminal Violet").frame.minY, tracks.frame.maxY)
             }
@@ -207,32 +207,32 @@
             XCTAssertEqual(tracks.buttons.allElementsBoundByIndex.filter { buttonName($0) == "North Signal" }.count, 2)
             let first = track(1, named: "North Signal")
             try checkFirstRow(first, below: "S")
-            checkGrade("B", named: "Long album")
+            checkScore("B", named: "Long album")
             checkNavigation()
             resize(to: CGSize(width: 900, height: 600))
             checkNavigation()
             attach("Compact")
             resize(to: CGSize(width: 390, height: 600))
             checkNavigation()
-            checkGrade("B", named: "Narrow")
+            checkScore("B", named: "Narrow")
             resize(to: CGSize(width: 360, height: 480))
             checkNavigation()
             XCTAssertGreaterThanOrEqual(window.frame.height, 480)
             XCTAssertLessThan(window.frame.height, 540)
-            XCTAssertTrue(grades.allSatisfy { grade($0).isHittable })
-            checkGrade("B", named: "Minimum")
+            XCTAssertTrue(scores.allSatisfy { score($0).isHittable })
+            checkScore("B", named: "Minimum")
 
             let last = track(12, disc: 2, named: "Terminal Violet")
             XCTAssertFalse(last.isHittable)
-            let fixed = grade("S").frame
+            let fixed = score("S").frame
             tracks.scroll(byDeltaX: 0, deltaY: -5000)
             XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 3))
-            XCTAssertEqual(grade("S").frame, fixed)
+            XCTAssertEqual(score("S").frame, fixed)
             attach("Scrolled")
-            grade("S").click()
-            checkGrade("S", named: "Minimum graded")
+            score("S").click()
+            checkScore("S", named: "Minimum scored")
             resize(to: original)
-            checkGrade("S", named: "Restored")
+            checkScore("S", named: "Restored")
             XCTAssertTrue(window.staticTexts["5/24 rated"].exists)
             XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 3))
         }
@@ -243,11 +243,11 @@
         func selectLongAlbum() {
             window.buttons["album.select.1"].click()
             XCTAssertTrue(window.staticTexts["5/24 rated"].waitForExistence(timeout: 3))
-            XCTAssertTrue(grade("B").isSelected)
+            XCTAssertTrue(score("B").isSelected)
         }
 
-        func grade(_ name: String) -> XCUIElement {
-            window.buttons["album.grade.\(name)"]
+        func score(_ name: String) -> XCUIElement {
+            window.buttons["album.score.\(name)"]
         }
 
         func band(_ name: String) -> XCUIElement {
@@ -265,9 +265,9 @@
         }
 
         @discardableResult
-        private func checkGrade(_ expected: String, named name: String) -> XCUIScreenshot {
-            XCTAssertTrue(grade(expected).wait(for: \.isSelected, toEqual: true, timeout: 3))
-            XCTAssertEqual(grades.filter { grade($0).isSelected }, [expected])
+        private func checkScore(_ expected: String, named name: String) -> XCUIScreenshot {
+            XCTAssertTrue(score(expected).wait(for: \.isSelected, toEqual: true, timeout: 3))
+            XCTAssertEqual(scores.filter { score($0).isSelected }, [expected])
             return attach(name)
         }
 
@@ -294,14 +294,14 @@
 
     @MainActor
     extension AlbumWorkspaceUITests {
-        func focusedGrades(in screenshot: XCUIScreenshot, picker: XCUIElement? = nil) throws -> [String] {
+        func focusedScores(in screenshot: XCUIScreenshot, picker: XCUIElement? = nil) throws -> [String] {
             // macOS XCTest has no hasFocus. Look for white along the top edge, clear of the letter.
             let bounds = (picker ?? window).frame
             let pixels = try XCTUnwrap(NSBitmapImageRep(data: screenshot.pngRepresentation))
             let scale = CGFloat(pixels.pixelsWide) / bounds.width
             let radius = Int(5 * scale)
-            return try grades.filter { name in
-                let frame = (picker?.buttons["track.grade.\(name)"] ?? grade(name)).frame
+            return try scores.filter { name in
+                let frame = (picker?.buttons["track.score.\(name)"] ?? score(name)).frame
                 let center = Int((frame.midX - bounds.minX) * scale)
                 let top = Int((frame.minY - bounds.minY) * scale)
                 for line in (top - radius) ... (top + radius) {
@@ -318,7 +318,7 @@
             let pixels = try XCTUnwrap(NSBitmapImageRep(data: tracks.screenshot().pngRepresentation))
             let scale = CGFloat(pixels.pixelsHigh) / pane.height
             var colors = Set<NSColor>()
-            for name in grades {
+            for name in scores {
                 // Sample above the letter and clear of the scrollbar.
                 let line = band(name).frame.midY - pane.minY - 12
                 let samples = try [0.03, 0.5, 0.95].map { fraction in
@@ -334,7 +334,7 @@
                 }
                 colors.insert(center)
             }
-            XCTAssertEqual(colors.count, grades.count)
+            XCTAssertEqual(colors.count, scores.count)
             try checkFirstRow(track(1, named: "Pale Sound"), below: "?")
         }
 

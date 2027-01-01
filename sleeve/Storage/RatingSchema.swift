@@ -1,5 +1,5 @@
 enum RatingSchema {
-    private static let grades = "('S', 'A', 'B', 'C', 'D')"
+    private static let scores = "('S', 'A', 'B', 'C', 'D')"
 
     /// Seconds since the Unix epoch, limited to calendar years 0001 through 9999 UTC.
     private static func validTime(_ column: String) -> String {
@@ -9,16 +9,16 @@ enum RatingSchema {
     private static let session = """
     length(id) = 16
         AND (started_at IS NULL OR (\(validTime("started_at"))))
-        AND (grade IS NULL OR (grade IN \(grades) AND started_at IS NOT NULL))
+        AND (grade IS NULL OR (grade IN \(scores) AND started_at IS NOT NULL))
     """
-    private static let recordingGrade = "grade IN \(grades)"
+    private static let recordingScore = "grade IN \(scores)"
     private static let order = "occurrence >= 1 AND position >= 1"
     private static let change = """
     grade_change.id >= 1 AND length(action_id) = 16 AND format_version = 1
         AND \(validTime("changed_at"))
         AND (session_id IS NOT NULL OR recording_id IS NOT NULL)
-        AND (old_grade IS NULL OR old_grade IN \(grades))
-        AND (new_grade IS NULL OR new_grade IN \(grades))
+        AND (old_grade IS NULL OR old_grade IN \(scores))
+        AND (new_grade IS NULL OR new_grade IN \(scores))
         AND old_grade IS NOT new_grade
     """
 
@@ -32,11 +32,11 @@ enum RatingSchema {
     ) STRICT, WITHOUT ROWID
     """
 
-    private static let recordingGradeTable = """
+    private static let recordingScoreTable = """
     CREATE TABLE recording_grade (
         recording_id BLOB PRIMARY KEY REFERENCES recording(id),
         grade TEXT NOT NULL,
-        CHECK (\(recordingGrade))
+        CHECK (\(recordingScore))
     ) STRICT, WITHOUT ROWID
     """
 
@@ -65,12 +65,12 @@ enum RatingSchema {
     ) STRICT
     """
 
-    /// Keep album changes out of the recording index so their last-grade lookup uses the session index.
+    /// Keep album changes out of the recording index so their last-score lookup uses the session index.
     private static let recordingChangeIndex = """
     CREATE INDEX grade_change_recording ON grade_change(recording_id) WHERE recording_id IS NOT NULL
     """
 
-    static let statements: [String] = [sessionTable, recordingGradeTable, orderTable, changeTable,
+    static let statements: [String] = [sessionTable, recordingScoreTable, orderTable, changeTable,
                                        "CREATE UNIQUE INDEX rating_session_album ON rating_session(album_id)",
                                        "CREATE UNIQUE INDEX rating_order_position ON rating_order(album_id, position)",
                                        "CREATE INDEX grade_change_session ON grade_change(session_id)",
@@ -78,7 +78,7 @@ enum RatingSchema {
 
     /// Validate changes in insertion order. A session scopes a recording change but isn't part of its target.
     static let invalidRows = """
-    WITH graded_tracks AS (
+    WITH scored_tracks AS (
         SELECT album_id, recording_id,
                row_number() OVER (PARTITION BY album_id, recording_id ORDER BY disc, position) AS occurrence
         FROM edition JOIN track ON track.edition_id = edition.id
@@ -89,7 +89,7 @@ enum RatingSchema {
         FROM grade_change
     ), history AS (
         SELECT old_grade,
-               lag(new_grade) OVER (PARTITION BY recording_id, album_session ORDER BY id) AS previous_grade,
+               lag(new_grade) OVER (PARTITION BY recording_id, album_session ORDER BY id) AS previous_score,
                count(*) OVER (PARTITION BY recording_id, album_session, action_id) AS action_count
         FROM targets
     )
@@ -103,11 +103,11 @@ enum RatingSchema {
             ORDER BY id DESC LIMIT 1
         )
     UNION ALL SELECT 1 FROM recording LEFT JOIN recording_grade ON recording_id = recording.id
-        WHERE NOT (\(recordingGrade)) OR grade IS NOT (
+        WHERE NOT (\(recordingScore)) OR grade IS NOT (
             SELECT new_grade FROM grade_change WHERE recording_id = recording.id ORDER BY id DESC LIMIT 1
         )
-    UNION ALL SELECT 1 FROM graded_tracks FULL JOIN rating_order USING (album_id, recording_id, occurrence)
-        WHERE graded_tracks.album_id IS NULL OR rating_order.album_id IS NULL OR NOT (\(order))
+    UNION ALL SELECT 1 FROM scored_tracks FULL JOIN rating_order USING (album_id, recording_id, occurrence)
+        WHERE scored_tracks.album_id IS NULL OR rating_order.album_id IS NULL OR NOT (\(order))
     UNION ALL SELECT 1 FROM rating_order GROUP BY album_id HAVING max(position) != count(*)
     UNION ALL SELECT 1 FROM grade_change LEFT JOIN rating_session ON rating_session.id = grade_change.session_id
         WHERE NOT (\(change))
@@ -115,7 +115,7 @@ enum RatingSchema {
                 SELECT 1 FROM edition JOIN track ON track.edition_id = edition.id
                 WHERE edition.album_id = rating_session.album_id AND track.recording_id = grade_change.recording_id
             ))
-    UNION ALL SELECT 1 FROM history WHERE old_grade IS NOT previous_grade OR action_count > 1
+    UNION ALL SELECT 1 FROM history WHERE old_grade IS NOT previous_score OR action_count > 1
     LIMIT 1
     """
 }

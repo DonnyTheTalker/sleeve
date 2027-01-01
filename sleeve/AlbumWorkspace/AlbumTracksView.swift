@@ -6,12 +6,12 @@ struct AlbumTracksView: View {
     let compact: Bool
 
     private enum Row: Identifiable {
-        case header(Grade?)
+        case header(Score?)
         case track(AlbumTrackSection, Int)
 
         var id: TrackRowID {
             switch self {
-            case let .header(grade): .header(grade)
+            case let .header(score): .header(score)
             case let .track(section, index): .track(section.tracks[index].slot)
             }
         }
@@ -23,10 +23,10 @@ struct AlbumTracksView: View {
     var body: some View {
         let albumID = model.album.id
         let sections = model.sections
-        let grades = sections.map(\.grade)
+        let scores = sections.map(\.score)
         // Keep the same button and keyboard focus when a track moves between tiers.
         let rows = sections.flatMap { section in
-            [Row.header(section.grade)] + section.tracks.indices.map { .track(section, $0) }
+            [Row.header(section.score)] + section.tracks.indices.map { .track(section, $0) }
         }
         VStack(spacing: 0) {
             heading
@@ -34,18 +34,18 @@ struct AlbumTracksView: View {
                 VStack(spacing: 0) {
                     ForEach(rows) { row in
                         switch row {
-                        case let .header(grade):
-                            header(grade)
-                                .trackDropRegion(row.id, grade: grade, in: drag)
+                        case let .header(score):
+                            header(score)
+                                .trackDropRegion(row.id, score: score, in: drag)
                         case let .track(section, index):
                             let track = section.tracks[index]
                             AlbumTrackRow(
-                                section: section, index: index, grades: grades, drag: drag,
+                                section: section, index: index, scores: scores, drag: drag,
                                 model: model, position: $position
                             ) { selection in
-                                model.submitTrackGrade(selection, for: track, albumID: albumID)
+                                model.submitTrackScore(selection, for: track, albumID: albumID)
                             }
-                            .trackDropRegion(row.id, grade: section.grade, in: drag)
+                            .trackDropRegion(row.id, score: section.score, in: drag)
                             .modifier(TrackDragGesture(track: track, model: model, drag: drag))
                         }
                     }
@@ -66,7 +66,7 @@ struct AlbumTracksView: View {
             }
             .accessibilityIdentifier("album.tracks")
             .overlay {
-                TrackDropOverlay(drag: drag, grades: grades, position: $position)
+                TrackDropOverlay(drag: drag, scores: scores, position: $position)
                     .allowsHitTesting(false)
             }
             .onChange(of: model.isBusy) {
@@ -98,27 +98,27 @@ struct AlbumTracksView: View {
         .padding(.bottom, compact ? 12 : 18)
     }
 
-    private func header(_ grade: Grade?) -> some View {
-        Text(grade?.rawValue ?? "?")
+    private func header(_ score: Score?) -> some View {
+        Text(score?.rawValue ?? "?")
             .font(.system(size: 20, weight: .bold))
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-            .background(TrackBand.color(grade))
+            .background(TrackBand.color(score))
             .accessibilityAddTraits(.isHeader)
-            .accessibilityLabel(grade?.rawValue ?? "Unrated tracks")
-            .accessibilityHint("Track grade", isEnabled: grade != nil)
+            .accessibilityLabel(score?.rawValue ?? "Unrated tracks")
+            .accessibilityHint("Track score", isEnabled: score != nil)
     }
 }
 
 private struct AlbumTrackRow: View {
     let section: AlbumTrackSection
     let index: Int
-    let grades: [Grade?]
+    let scores: [Score?]
     let drag: TrackDrag
     let model: AlbumWorkspaceModel
     @Binding var position: ScrollPosition
-    let choose: (Grade?) -> Void
+    let choose: (Score?) -> Void
 
     @Environment(\.pixelLength) private var pixelLength
     @State private var showsPicker = false
@@ -126,16 +126,16 @@ private struct AlbumTrackRow: View {
     @FocusState private var isFocused: Bool
 
     private var track: StoredAlbum.Track { section.tracks[index] }
-    private var grade: Grade? { section.grade }
+    private var score: Score? { section.score }
 
     private var moveUp: TrackDropTarget? {
-        guard let grade, index > 0 else { return nil }
-        return .before(grade, section.tracks[index - 1].slot)
+        guard let score, index > 0 else { return nil }
+        return .before(score, section.tracks[index - 1].slot)
     }
 
     private var moveDown: TrackDropTarget? {
-        guard let grade, index + 1 < section.tracks.count else { return nil }
-        return .after(grade, section.tracks[index + 1].slot)
+        guard let score, index + 1 < section.tracks.count else { return nil }
+        return .after(score, section.tracks[index + 1].slot)
     }
 
     var body: some View {
@@ -181,14 +181,14 @@ private struct AlbumTrackRow: View {
         }
         .accessibilityIdentifier("album.track.\(track.disc).\(track.position)")
         .accessibilityLabel(track.recording.title)
-        .accessibilityValue("Disc \(track.disc), track \(track.position), \(grade?.rawValue ?? "Unrated")")
-        .accessibilityHint("Choose a track grade")
+        .accessibilityValue("Disc \(track.disc), track \(track.position), \(score?.rawValue ?? "Unrated")")
+        .accessibilityHint("Choose a track score")
         .accessibilityActions {
             if let moveUp { Button("Move up") { move(moveUp) } }
             if let moveDown { Button("Move down") { move(moveDown) } }
         }
         .popover(isPresented: $showsPicker) {
-            TrackGradePicker(grades: grades, currentGrade: grade) { selection in
+            TrackScorePicker(scores: scores, currentScore: score) { selection in
                 dismissPicker()
                 choose(selection)
             }
@@ -200,8 +200,8 @@ private struct AlbumTrackRow: View {
     }
 
     private func move(_ target: TrackDropTarget) {
-        guard !showsPicker, !drag.isTracking, !model.isBusy, let grade,
-              let source = model.dropSource(for: track), source.grade == grade else { return }
+        guard !showsPicker, !drag.isTracking, !model.isBusy, let score,
+              let source = model.dropSource(for: track), source.score == score else { return }
         isFocused = true
         guard let move = model.submitDrop(source, on: target) else { return }
         Task {

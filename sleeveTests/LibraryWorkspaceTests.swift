@@ -63,7 +63,7 @@ final class LibraryWorkspaceTests {
     }
 
     @Test
-    func diskGradesAndManualOrderRegisterBeforeEachWrite() async throws {
+    func diskScoresAndManualOrderRegisterBeforeEachWrite() async throws {
         let store = try await startup.albumStore(for: original)
         let album = sampleAlbum()
         let tracks = album.edition.tracks
@@ -79,15 +79,15 @@ final class LibraryWorkspaceTests {
         let model = AlbumWorkspaceModel(albums: [album], ratings: RatingStore(writer: store.writer), saves: observed)
         await model.load()
         #expect(accepted == 0)
-        await model.setGrade(.tierA)
+        await model.setScore(.tierA)
         for track in tracks {
-            await model.setTrackGrade(.tierS, for: track, albumID: albumID)
+            await model.setTrackScore(.tierS, for: track, albumID: albumID)
         }
         let source = try #require(model.dropSource(for: tracks[1]))
         await model.drop(source, on: .before(.tierS, tracks[0].slot))
         #expect(accepted == 4)
         #expect(!startup.isSaving)
-        #expect(model.grade == .tierA)
+        #expect(model.score == .tierA)
         #expect(model.sections.first?.tracks == [tracks[1], tracks[0]])
         await expectQuit(allowed: true)
     }
@@ -104,8 +104,8 @@ final class LibraryWorkspaceTests {
         let tracks = album.edition.tracks
         let source = try #require(model.dropSource(for: tracks[1]))
         let allowed = await withCheckedContinuation { continuation in
-            model.submitGrade(.tierA)
-            model.submitTrackGrade(.tierS, for: tracks[0], albumID: album.id)
+            model.submitScore(.tierA)
+            model.submitTrackScore(.tierS, for: tracks[0], albumID: album.id)
             model.submitDrop(source, on: .tier(.tierS))
             #expect(startup.isSaving)
             #expect(model.isBusy)
@@ -118,8 +118,8 @@ final class LibraryWorkspaceTests {
         #expect(try await LibraryPackage.open(at: original.url) == original)
         let reopened = try await startup.albumStore(for: original)
         let rating = try #require(try await RatingStore(writer: reopened.writer).rating(for: albumID))
-        #expect(rating.grade == .tierA)
-        #expect(rating.tracks.map(\.grade) == [.tierS, .tierS])
+        #expect(rating.score == .tierA)
+        #expect(rating.tracks.map(\.score) == [.tierS, .tierS])
         await expectQuit(allowed: true)
     }
 
@@ -137,12 +137,12 @@ final class LibraryWorkspaceTests {
             BEGIN SELECT RAISE(ABORT, 'internal detail'); END
             """)
         }
-        await model.setGrade(.tierA)
-        #expect(startup.saveFailure == "Could not save the album grade.")
+        await model.setScore(.tierA)
+        #expect(startup.saveFailure == "Could not save the album score.")
         startup.acknowledgeSaveFailure()
-        await model.setTrackGrade(.tierS, for: album.edition.tracks[0], albumID: album.id)
+        await model.setTrackScore(.tierS, for: album.edition.tracks[0], albumID: album.id)
         #expect(model.ratedCount == 1)
-        #expect(model.errorMessage == "Could not save the album grade.")
+        #expect(model.errorMessage == "Could not save the album score.")
         #expect(startup.saveFailure == nil)
         await expectQuit(allowed: true)
     }
@@ -169,7 +169,7 @@ final class LibraryWorkspaceTests {
         startup.selectAlbum(albumID, in: original)
         let saves = startup.ratingSaves(for: albumID, in: original)
         try #require(saves.begin())
-        try await RatingStore(writer: reopened.writer).setAlbumGrade(.tierA, albumID: albumID, at: .now)
+        try await RatingStore(writer: reopened.writer).setAlbumScore(.tierA, albumID: albumID, at: .now)
         await expectQuit(allowed: true) { saves.end(nil) }
         #expect(try await LibraryPackage.open(at: original.url) == original)
         withExtendedLifetime((first, resumed, reopened)) {}
@@ -312,7 +312,7 @@ extension LibraryWorkspaceTests {
         #expect(summaries.first?.ratedCount == 0)
         let rating = try #require(try await RatingStore(writer: store.writer).rating(for: album.id))
         #expect(rating.startedAt == nil)
-        #expect(rating.grade == nil)
+        #expect(rating.score == nil)
         await expectQuit(allowed: true)
     }
 

@@ -1,17 +1,17 @@
 import SwiftUI
 
-struct TrackGradePicker: View {
-    let grades: [Grade?]
-    let currentGrade: Grade?
-    let choose: (Grade?) -> Void
+struct TrackScorePicker: View {
+    let scores: [Score?]
+    let currentScore: Score?
+    let choose: (Score?) -> Void
 
-    @State private var cursor: Grade?
+    @State private var cursor: Score?
     @FocusState private var isFocused: Bool
 
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(grades, id: \.self) { grade in
-                gradeButton(grade)
+            ForEach(scores, id: \.self) { score in
+                scoreButton(score)
             }
         }
         .fixedSize()
@@ -22,13 +22,13 @@ struct TrackGradePicker: View {
         .focused($isFocused)
         .focusEffectDisabled()
         .onAppear {
-            cursor = currentGrade
+            cursor = currentScore
             isFocused = true
         }
         .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
-            guard let index = grades.firstIndex(of: cursor) else { return .ignored }
+            guard let index = scores.firstIndex(of: cursor) else { return .ignored }
             let next = index + (press.key == .leftArrow ? -1 : 1)
-            if grades.indices.contains(next) { cursor = grades[next] }
+            if scores.indices.contains(next) { cursor = scores[next] }
             return .handled
         }
         .onKeyPress(.space, phases: .down) { _ in
@@ -36,28 +36,28 @@ struct TrackGradePicker: View {
             return .handled
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Track grade")
+        .accessibilityLabel("Track score")
     }
 
-    private func gradeButton(_ grade: Grade?) -> some View {
-        let value = grade?.rawValue ?? "?"
-        let selected = grade == currentGrade
-        let label = grade == nil ? "Clear track grade" : "Track grade \(value)"
-        return Button { choose(grade) } label: {
-            GradeChip(grade: grade, size: 32, active: selected)
+    private func scoreButton(_ score: Score?) -> some View {
+        let value = score?.rawValue ?? "?"
+        let selected = score == currentScore
+        let label = score == nil ? "Clear track score" : "Track score \(value)"
+        return Button { choose(score) } label: {
+            ScoreChip(score: score, size: 32, active: selected)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focusable(false)
         .overlay {
-            if isFocused, cursor == grade {
+            if isFocused, cursor == score {
                 RoundedRectangle(cornerRadius: 7)
                     .stroke(.white, lineWidth: 2)
                     .padding(-1.5)
                     .allowsHitTesting(false)
             }
         }
-        .accessibilityIdentifier("track.grade.\(value)")
+        .accessibilityIdentifier("track.score.\(value)")
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(label)

@@ -60,9 +60,9 @@ final class LibraryWriterTests {
             }
             try await AlbumStore(writer: queue).insert(album)
             let store = RatingStore(writer: queue)
-            try await store.setAlbumGrade(.tierS, albumID: album.id, at: .now)
+            try await store.setAlbumScore(.tierS, albumID: album.id, at: .now)
             for track in album.edition.tracks {
-                try await store.setRecordingGrade(.tierS, recordingID: track.recording.id, albumID: album.id, at: .now)
+                try await store.setRecordingScore(.tierS, recordingID: track.recording.id, albumID: album.id, at: .now)
             }
             try await store.setOrder([.init(disc: 1, position: 2), .init(disc: 1, position: 1)],
                                      for: .tierS, albumID: album.id)
@@ -74,8 +74,8 @@ final class LibraryWriterTests {
         let opened = try #require(try await bookmarks.reopen(selection))
         let queue = try await bookmarks.writer(for: opened)
         let rating = try #require(try await RatingStore(writer: queue).rating(for: album.id))
-        #expect(rating.grade == .tierS)
-        #expect(rating.tracks.map(\.grade) == [.tierS, .tierS])
+        #expect(rating.score == .tierS)
+        #expect(rating.tracks.map(\.score) == [.tierS, .tierS])
         #expect(rating.tracks.map(\.position) == [2, 1])
         try queue.close()
     }
@@ -106,7 +106,7 @@ final class LibraryWriterTests {
         let selection = try #require(try await bookmarks.load())
         let reopened = try #require(try await bookmarks.reopen(selection))
         let edit = try await bookmarks.writer(for: reopened)
-        try await RatingStore(writer: edit).setAlbumGrade(.tierS, albumID: album.id, at: .now)
+        try await RatingStore(writer: edit).setAlbumScore(.tierS, albumID: album.id, at: .now)
         try edit.close()
         #expect(try files.contentsOfDirectory(atPath: library.url.path).sorted() == entries)
 
@@ -114,7 +114,7 @@ final class LibraryWriterTests {
         let check = try await bookmarks.writer(for: verified)
         let journal = try await check.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") }
         #expect(journal == "wal")
-        #expect(try await RatingStore(writer: check).rating(for: album.id)?.grade == .tierS)
+        #expect(try await RatingStore(writer: check).rating(for: album.id)?.score == .tierS)
         try check.close()
         #expect(try files.contentsOfDirectory(atPath: library.url.path).sorted() == entries)
     }
