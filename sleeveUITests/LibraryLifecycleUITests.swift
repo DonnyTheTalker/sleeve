@@ -21,15 +21,14 @@
         func testReopensAlbumGradesAndManualOrderAfterQuit() throws {
             createLibrary(seedAlbum: true)
             let original = try openedLibraryID()
-            openAlbum(from: "Artists before rating")
+            checkTile("0/3", "0/2", filter: "", capture: "Artists before rating")
+            openAlbum(.soundLines)
             XCTAssertTrue(window.buttons["album.grade.?"].isSelected)
             XCTAssertTrue(window.staticTexts["0/3 rated"].exists)
             capture("Unrated album")
 
             try useEnglishKeyboard()
-            let grade = window.buttons["album.grade.A"]
-            grade.click()
-            XCTAssertTrue(grade.wait(for: \.isSelected, toEqual: true, timeout: 5))
+            setAlbumGrade("A")
             gradeTrackS(1)
             gradeTrackS(2)
             XCTAssertLessThan(track(1).frame.midY, track(2).frame.midY)
@@ -40,9 +39,107 @@
 
             reopenLibrary()
             XCTAssertEqual(try openedLibraryID(), original)
-            openAlbum(from: "Artists after reopen")
+            checkTile("A", "0/2", filter: "", capture: "Artists after reopen")
+            openAlbum(.soundLines)
             checkSavedRatings()
             capture("Reordered after reopen")
+            try quit()
+        }
+
+        @MainActor
+        func testFilteredAlbumsRefreshOnReturnAndReopenIndependently() throws {
+            createLibrary(seedAlbum: true)
+            let original = try openedLibraryID()
+            try filterPaperCoast()
+
+            openAlbum(.soundLines)
+            gradeTrackS(1)
+            backToArtists()
+            checkTile("1/3", "0/2", filter: "coast", capture: "Track progress")
+
+            openAlbum(.soundLines)
+            setAlbumGrade("A")
+            backToArtists()
+            checkTile("A", "0/2", filter: "coast", capture: "Grade replaces progress")
+
+            openAlbum(.soundLines)
+            XCTAssertTrue(window.buttons["album.grade.A"].isSelected)
+            setAlbumGrade("?")
+            backToArtists()
+            checkTile("1/3", "0/2", filter: "coast", capture: "Cleared grade restores progress")
+
+            openAlbum(.across)
+            XCTAssertTrue(window.buttons["album.grade.?"].isSelected)
+            XCTAssertTrue(window.staticTexts["0/2 rated"].exists)
+            setAlbumGrade("B")
+            capture("Second album graded")
+            backToArtists()
+            checkTile("1/3", "B", filter: "coast", capture: "Independent grades")
+            try quit()
+
+            reopenLibrary()
+            XCTAssertEqual(try openedLibraryID(), original)
+            checkTile("1/3", "B", filter: "", capture: "Progress and grade after reopen")
+            openAlbum(.across)
+            XCTAssertTrue(window.buttons["album.grade.B"].isSelected)
+            XCTAssertTrue(window.staticTexts["0/2 rated"].exists)
+            backToArtists()
+            XCTAssertTrue(window.staticTexts["Signal Tower"].waitForExistence(timeout: 5))
+            try quit()
+        }
+
+        @MainActor
+        func testAlbumListScrollsIndependently() throws {
+            createLibrary(seedAlbum: true)
+            let original = try openedLibraryID()
+            try quit()
+
+            reopenLibrary()
+            XCTAssertEqual(try openedLibraryID(), original)
+            XCTAssertTrue(window.textFields["Filter artists"].waitForExistence(timeout: 10))
+            fitArtistTiles(exact: true)
+
+            let neighbor = window.buttons[Album.soundLines.identifier]
+            let list = window.scrollViews.descendants(matching: .scrollView).element
+            let first = list.buttons[Album.beacon.identifier]
+            let third = list.buttons["Beacon 3, 2013"]
+            let last = list.buttons[Album.afterlight.identifier]
+            XCTAssertTrue(neighbor.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            let anchor = neighbor.frame
+            let viewport = list.frame
+            let bounds = viewport.insetBy(dx: -1, dy: -1)
+            let row = first.frame
+            XCTAssertEqual(row.midY, anchor.midY, accuracy: 1)
+            XCTAssertEqual(viewport.height, 5 * row.height, accuracy: 1)
+            XCTAssertTrue(bounds.contains(row))
+            XCTAssertEqual(row.minY, viewport.minY, accuracy: 1)
+            XCTAssertEqual(third.frame.minY, viewport.minY + 2 * row.height, accuracy: 1)
+            // A clipped lazy row can remain hittable in the accessibility tree.
+            if last.exists {
+                XCTAssertGreaterThanOrEqual(last.frame.minY, viewport.maxY - 1)
+            }
+            capture("Before scrolling Signal Tower")
+
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
+            list.scroll(byDeltaX: 0, deltaY: -3 * row.height)
+            let revealed = last.wait(for: \.isHittable, toEqual: true, timeout: 5)
+            capture("Signal Tower scrolled beside Paper Coast")
+            XCTAssertTrue(revealed, "Afterlight should be hittable after scrolling the album list")
+            XCTAssertEqual(list.frame, viewport)
+            XCTAssertEqual(neighbor.frame, anchor)
+            if first.exists {
+                XCTAssertLessThanOrEqual(first.frame.maxY, viewport.minY + 1)
+            }
+            XCTAssertEqual(third.frame.minY, viewport.minY, accuracy: 1)
+            let bottom = last.frame
+            XCTAssertTrue(bounds.contains(bottom))
+            XCTAssertEqual(bottom.height, row.height, accuracy: 1)
+            XCTAssertEqual(bottom.maxY, viewport.maxY, accuracy: 1)
+            XCTAssertEqual(last.label.isEmpty ? last.title : last.label, Album.afterlight.rawValue)
+            openAlbum(.afterlight)
+            XCTAssertTrue(window.staticTexts["Signal Tower"].exists)
+            capture("Afterlight opened from Signal Tower")
             try quit()
         }
     }
@@ -87,13 +184,94 @@
             return try XCTUnwrap(UUID(uuidString: String(library.identifier.dropFirst("library.".count))))
         }
 
-        func openAlbum(from screen: String) {
-            let album = window.buttons["library.album.0"]
-            XCTAssertTrue(album.wait(for: \.isHittable, toEqual: true, timeout: 10))
-            capture(screen)
-            album.click()
+        enum Album: String {
+            case soundLines = "Sound Lines"
+            case across = "Across the Water Beyond the Last Lighthouse"
+            case beacon = "Beacon 1"
+            case afterlight = "Afterlight"
+
+            var identifier: String {
+                switch self {
+                case .soundLines: "library.album.D5A3FF38-4058-4A66-B56F-20346ABFA07E"
+                case .across: "library.album.04A7ED3A-0C09-45D6-A529-75BA4444D290"
+                case .beacon: "library.album.A725A4D9-B331-4E50-BD00-A88F27BE7444"
+                case .afterlight: "library.album.BCC553D3-B8DB-4294-BDA4-BCD137CBC161"
+                }
+            }
+        }
+
+        func fitArtistTiles(exact: Bool = false) {
+            let frame = window.frame
+            let size = CGSize(width: 900, height: 600)
+            guard frame.size != size, exact || frame.width < size.width || frame.height < size.height else { return }
+            let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+                .withOffset(CGVector(dx: -3, dy: -3))
+            let offset = CGVector(dx: size.width - frame.width, dy: size.height - frame.height)
+            corner.click(forDuration: 0.1, thenDragTo: corner.withOffset(offset))
+            if exact {
+                XCTAssertEqual(window.frame.width, size.width, accuracy: 2)
+                XCTAssertEqual(window.frame.height, size.height, accuracy: 2)
+            }
+        }
+
+        func filterPaperCoast() throws {
+            fitArtistTiles()
+            let field = window.textFields["Filter artists"]
+            XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            field.click()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+            try useEnglishKeyboard()
+            for key in "lines" {
+                app.typeKey(String(key), modifierFlags: [])
+            }
+            XCTAssertTrue(window.staticTexts["No matching artists"].waitForExistence(timeout: 5))
+            XCTAssertEqual(field.value as? String, "lines")
+            XCTAssertFalse(window.buttons[Album.soundLines.identifier].exists)
+            XCTAssertFalse(window.buttons[Album.across.identifier].exists)
+            capture("Album title does not match an artist")
+
+            field.typeKey(.escape, modifierFlags: [])
+            checkTile("0/3", "0/2", filter: "", capture: "Artists restored by Escape")
+            for key in "coast" {
+                app.typeKey(String(key), modifierFlags: [])
+            }
+            checkTile("0/3", "0/2", filter: "coast", capture: "Filtered artist")
+        }
+
+        func checkTile(_ first: String, _ second: String, filter: String, capture name: String) {
+            if filter.isEmpty { fitArtistTiles() }
+            for (album, value) in [(Album.soundLines, first), (Album.across, second)] {
+                let row = window.buttons[album.identifier]
+                XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+                let year = album == .soundLines ? 2016 : 2020
+                XCTAssertEqual(row.label.isEmpty ? row.title : row.label, "\(album.rawValue), \(year)")
+                XCTAssertEqual(row.value as? String, value, album.rawValue)
+            }
+            XCTAssertLessThan(window.buttons[Album.soundLines.identifier].frame.midY,
+                              window.buttons[Album.across.identifier].frame.midY)
+            XCTAssertFalse(window.staticTexts["No matching artists"].exists)
+            XCTAssertEqual(window.staticTexts["Signal Tower"].exists, filter.isEmpty)
+            XCTAssertEqual(window.textFields["Filter artists"].value as? String, filter)
+            XCTAssertEqual(window.buttons["Clear filter"].exists, !filter.isEmpty)
+            capture(name)
+        }
+
+        func openAlbum(_ album: Album) {
+            window.buttons[album.identifier].click()
             XCTAssertTrue(window.buttons["album.grade.A"].wait(for: \.isHittable, toEqual: true, timeout: 10))
-            XCTAssertTrue(window.staticTexts["Sound Lines"].exists)
+            XCTAssertTrue(window.staticTexts[album.rawValue].exists)
+        }
+
+        func backToArtists() {
+            let back = window.buttons["Artists"]
+            XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+            back.click()
+        }
+
+        func setAlbumGrade(_ value: String) {
+            let grade = window.buttons["album.grade.\(value)"]
+            grade.click()
+            XCTAssertTrue(grade.wait(for: \.isSelected, toEqual: true, timeout: 5))
         }
 
         func track(_ position: Int) -> XCUIElement {

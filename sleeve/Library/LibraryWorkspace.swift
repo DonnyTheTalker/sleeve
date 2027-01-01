@@ -7,12 +7,13 @@ struct LibraryWorkspace: View {
 
     private enum Page {
         case loading
-        case artists([AlbumStore.Summary])
+        case artists([LibraryArtist])
         case album(AlbumWorkspaceModel)
         case failed
     }
 
     @State private var page: Page = .loading
+    @State private var artistFilter = ""
 
     var body: some View {
         ZStack {
@@ -24,17 +25,14 @@ struct LibraryWorkspace: View {
                     ProgressView("Loading library")
                         .task { await load() }
                 }
-            case let .artists(albums):
-                if albums.isEmpty {
-                    ArtistsView()
-                } else {
-                    savedAlbums(albums)
-                }
+            case let .artists(artists):
+                ArtistsView(artists: artists, filter: $artistFilter) { select($0) }
             case let .album(model):
                 AlbumWorkspaceView(model: model, cover: { _ in nil }, portrait: nil)
                     .toolbar {
                         ToolbarItem(placement: .navigation) {
                             Button("Artists", systemImage: "chevron.left") { select(nil) }
+                                .accessibilityLabel("Artists")
                                 .disabled(model.isBusy || !startup.canChangeLibrary)
                         }
                     }
@@ -57,43 +55,6 @@ struct LibraryWorkspace: View {
         #endif
     }
 
-    private func savedAlbums(_ albums: [AlbumStore.Summary]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Artists")
-                .font(.system(size: 34, weight: .semibold, design: .serif))
-                .accessibilityAddTraits(.isHeader)
-                .padding(.vertical, 18)
-            Divider()
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(albums.indices, id: \.self) { index in
-                        let album = albums[index]
-                        Button { select(album.id) } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(album.credits.map(\.name).joined(separator: ", "))
-                                    .font(.headline)
-                                HStack {
-                                    Text(album.title)
-                                    if let year = album.year {
-                                        Text(String(year)).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 12)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("library.album.\(index)")
-                        Divider()
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 24)
-    }
-
     private func select(_ id: UUID?) {
         startup.selectAlbum(id, in: library)
         page = .loading
@@ -110,7 +71,7 @@ struct LibraryWorkspace: View {
                 next = .album(AlbumWorkspaceModel(albums: [album], ratings: RatingStore(writer: albums.writer),
                                                   saves: saves))
             } else {
-                next = try await .artists(albums.summaries())
+                next = try await .artists(Self.loadArtists(from: albums))
             }
             guard !Task.isCancelled, startup.phase == .ready(library) else { return }
             page = next
@@ -118,5 +79,9 @@ struct LibraryWorkspace: View {
             guard !Task.isCancelled, startup.phase == .ready(library) else { return }
             page = .failed
         }
+    }
+
+    private nonisolated static func loadArtists(from store: AlbumStore) async throws -> [LibraryArtist] {
+        try await LibraryArtist.grouped(store.summaries())
     }
 }

@@ -53,16 +53,48 @@
                 throw CocoaError(.fileWriteNoPermission)
             }
 
-            let credits = [StoredAlbum.Artist(id: UUID(), name: "Paper Coast")]
-            let tracks = ["Blue Hour", "High Water", "Low Tide"].enumerated().map { index, title in
-                let recording = StoredAlbum.Recording(id: UUID(), title: title, durationSeconds: nil, credits: credits)
-                return StoredAlbum.Track(disc: 1, position: index + 1, recording: recording)
+            func album(
+                _ artist: StoredAlbum.Artist, id: UUID, title: String, year: Int?, songs: [String]
+            ) -> StoredAlbum {
+                let credits = [artist]
+                let tracks = songs.enumerated().map { index, song in
+                    let recording = StoredAlbum.Recording(
+                        id: UUID(), title: song, durationSeconds: nil, credits: credits
+                    )
+                    return StoredAlbum.Track(disc: 1, position: index + 1, recording: recording)
+                }
+                return StoredAlbum(id: id, title: title, year: year, credits: credits,
+                                   edition: .init(id: UUID(), title: nil, tracks: tracks))
             }
-            let album = StoredAlbum(id: UUID(), title: "Sound Lines", year: 2016, credits: credits,
-                                    edition: .init(id: UUID(), title: nil, tracks: tracks))
+
+            // Stable IDs let the UI tests check release order independently of row indices.
+            let coast = StoredAlbum.Artist(id: UUID(), name: "Paper Coast")
+            let soundLines = album(
+                coast, id: UUID(uuidString: "D5A3FF38-4058-4A66-B56F-20346ABFA07E")!,
+                title: "Sound Lines", year: 2016, songs: ["Blue Hour", "High Water", "Low Tide"]
+            )
+            let across = album(
+                coast, id: UUID(uuidString: "04A7ED3A-0C09-45D6-A529-75BA4444D290")!,
+                title: "Across the Water Beyond the Last Lighthouse", year: 2020, songs: ["Shallows", "First Light"]
+            )
             let writer = try await bookmarks.writer(for: library)
             do {
-                try await AlbumStore(writer: writer).insert(album)
+                let store = AlbumStore(writer: writer)
+                try await store.insert(across)
+                try await store.insert(soundLines)
+
+                let tower = StoredAlbum.Artist(id: UUID(), name: "Signal Tower")
+                let firstID = UUID(uuidString: "A725A4D9-B331-4E50-BD00-A88F27BE7444")!
+                for number in 1 ... 6 {
+                    try await store.insert(album(
+                        tower, id: number == 1 ? firstID : UUID(), title: "Beacon \(number)",
+                        year: 2010 + number, songs: ["Relay \(number)"]
+                    ))
+                }
+                try await store.insert(album(
+                    tower, id: UUID(uuidString: "BCC553D3-B8DB-4294-BDA4-BCD137CBC161")!,
+                    title: "Afterlight", year: nil, songs: ["Night Shift"]
+                ))
             } catch {
                 try? writer.close()
                 throw error
