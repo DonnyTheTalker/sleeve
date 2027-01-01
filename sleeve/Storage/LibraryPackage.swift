@@ -42,15 +42,46 @@ enum LibraryPackage {
         case unsupportedVersion(Format, Int64)
     }
 
-    static func open(at source: URL) async throws -> Descriptor {
-        try await withValidatedPackage(at: source) { ($0, false) }
+    struct Location: Sendable {
+        let url: URL
+        let directory: DirectoryHandle
+
+        init(_ source: URL) throws {
+            url = source.absoluteURL
+            guard isPackageURL(url) else { throw OpenError.invalidPackage }
+            do {
+                directory = try DirectoryHandle(url, pinPath: true)
+            } catch let error as POSIXError {
+                switch error.code {
+                case .ENOENT: throw OpenError.missing
+                case .ELOOP, .ENOTDIR: throw OpenError.invalidPackage
+                default: throw OpenError.inaccessible
+                }
+            }
+        }
+
+        func verify() throws {
+            do {
+                try directory.verifyIdentity()
+            } catch {
+                throw OpenError.inaccessible
+            }
+        }
     }
 
-    static func writer(for library: Descriptor, access: Access) async throws -> DatabaseQueue {
-        try await withValidatedPackage(at: library.url) { opened in
+    static func open(at source: URL) async throws -> Descriptor {
+        try await open(Location(source))
+    }
+
+    static func open(_ location: Location) async throws -> Descriptor {
+        try await withValidatedPackage(location) { ($0, false) }
+    }
+
+    static func writer(for library: Descriptor, at location: Location, access: Access) async throws -> DatabaseQueue {
+        try await withValidatedPackage(location) { opened in
             guard opened.id == library.id else { throw OpenError.invalidPackage }
             let mode = URLQueryItem(name: "mode", value: "rw")
-            let uri = opened.url.appending(component: databaseName).appending(queryItems: [mode])
+            let uri = location.directory.url.appending(component: databaseName).appending(queryItems: [mode])
             var configuration = Configuration()
             // GRDB retains the configuration through the last queued operation and connection teardown.
             configuration.prepareDatabase { database in
@@ -72,22 +103,16 @@ enum LibraryPackage {
     }
 
     private static func withValidatedPackage<Result>(
-        at source: URL, _ body: (Descriptor) throws -> (value: Result, activeWAL: Bool)
+        _ location: Location, _ body: (Descriptor) throws -> (value: Result, activeWAL: Bool)
     ) async throws -> Result {
-        let url = source.absoluteURL
-        guard isPackageURL(url) else { throw OpenError.invalidPackage }
+        let package = location.directory
+        try location.verify()
         do {
-            let package: DirectoryHandle
-            do {
-                package = try DirectoryHandle(url)
-            } catch let error as POSIXError where error.code == .ENOENT {
-                throw OpenError.missing
-            }
-
             let entries = try requiredEntries(in: package)
-            let identity = try await readIdentity(in: url)
+            let identity = try await readIdentity(in: package.url)
+            try location.verify()
             guard try requiredEntries(in: package) == entries else { throw OpenError.invalidPackage }
-            let (result, activeWAL) = try body(Descriptor(url: url, id: identity))
+            let (result, activeWAL) = try body(Descriptor(url: location.url, id: identity))
             guard try requiredEntries(in: package, activeWAL: activeWAL) == entries else {
                 throw OpenError.invalidPackage
             }
@@ -184,7 +209,7 @@ enum LibraryPackage {
         guard version == 1 else { throw OpenError.unsupportedVersion(format, version) }
     }
 
-    private static func isPackageURL(_ target: URL) -> Bool {
+    static func isPackageURL(_ target: URL) -> Bool {
         let path = target.path
         return target.isFileURL && (target.host() ?? "").isEmpty &&
             target.query() == nil && target.fragment() == nil &&
@@ -196,50 +221,23 @@ enum LibraryPackage {
     static func create(at destination: URL, beforePublish: (URL) throws -> Void = { _ in }) async throws {
         let target = destination.absoluteURL
         guard isPackageURL(target) else { throw CocoaError(.fileWriteInvalidFileName) }
+        let parent = try DirectoryHandle(target.deletingLastPathComponent(), pinPath: true)
+        try await create(.init(url: target, parent: parent), publish: publish, beforePublish: beforePublish) { _ in }
+    }
 
-        let parent = try DirectoryHandle(target.deletingLastPathComponent())
-        // Keep the source out of the destination's potentially shared namespace.
-        let workspaceURL = try FileManager.default.url(
-            for: .itemReplacementDirectory,
-            in: .userDomainMask,
-            appropriateFor: parent.url,
-            create: true
-        )
-        let workspace = try DirectoryHandle(workspaceURL)
-        defer { try? workspace.removeIfEmpty() }
-
-        let package = try workspace.createPackageDirectory()
-        var owned: [String: EntryIdentity] = [:]
-        do {
-            for folder in folders {
-                try check(mkdirat(package.descriptor, folder, 0o700))
-                owned[folder] = try package.identity(of: folder, type: S_IFDIR)
-            }
-            try package.verifyIdentity()
-            // Reserve the file before GRDB opens it so a failed initialization can also be rolled back.
-            let file = openat(package.descriptor, databaseName, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0o600)
-            try check(file)
-            try check(close(file))
-            owned[databaseName] = try package.identity(of: databaseName, type: S_IFREG)
-            try await initializeDatabase(in: package.url)
-            try package.verifyContents(owned)
-            try beforePublish(package.url)
-
-            try parent.verifyIdentity()
-            try package.verifyContents(owned)
-            try check(renameatx_np(
-                workspace.descriptor, package.url.lastPathComponent,
-                parent.descriptor, target.lastPathComponent,
-                UInt32(RENAME_EXCL | RENAME_NOFOLLOW_ANY)
-            ))
-        } catch let primary {
-            do {
-                try package.discard(owned)
-            } catch {
-                throw CleanupFailure(primary: primary, cleanup: error)
-            }
-            throw primary
+    static func populate(_ package: DirectoryHandle, owned: inout [String: EntryIdentity]) async throws {
+        for folder in folders {
+            try check(mkdirat(package.descriptor, folder, 0o700))
+            owned[folder] = try package.identity(of: folder, type: S_IFDIR)
         }
+        try package.verifyIdentity()
+        // Reserve the file before GRDB opens it so a failed initialization can also be rolled back.
+        let file = openat(package.descriptor, databaseName, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0o600)
+        try check(file)
+        try check(close(file))
+        owned[databaseName] = try package.identity(of: databaseName, type: S_IFREG)
+        try await initializeDatabase(in: package.url)
+        try package.verifyContents(owned)
     }
 
     private static let metadataTable = """
@@ -271,34 +269,55 @@ enum LibraryPackage {
     }
 }
 
-private func check(_ result: Int32) throws {
+func check(_ result: Int32) throws {
     if result == -1 {
         throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
 }
 
-private struct EntryIdentity: Equatable {
+struct EntryIdentity: Equatable, Sendable {
     let device: dev_t
     let inode: ino_t
     let type: mode_t
 }
 
-private final class DirectoryHandle {
+final class DirectoryHandle: Sendable {
     let url: URL
     let descriptor: Int32
     private let parent: DirectoryHandle?
     private let name: String
+    private let selectedPath: String?
 
-    init(_ url: URL, in parent: DirectoryHandle? = nil) throws {
-        self.url = url
+    init(_ url: URL, in parent: DirectoryHandle? = nil, pinPath: Bool = false) throws {
         self.parent = parent
-        name = parent == nil ? url.path : url.lastPathComponent
-        descriptor = openat(parent?.descriptor ?? AT_FDCWD, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let path = parent == nil ? url.path : url.lastPathComponent
+        descriptor = openat(parent?.descriptor ?? AT_FDCWD, path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         try check(descriptor)
+        selectedPath = pinPath ? path : nil
+        if pinPath {
+            // A shortcut can be retargeted, or the same directory moved behind it.
+            guard let physical = Self.physicalURL(of: descriptor) else {
+                close(descriptor)
+                throw POSIXError(.ESTALE)
+            }
+            name = physical.path
+            self.url = physical
+        } else {
+            name = path
+            self.url = url
+        }
     }
 
     deinit {
         close(descriptor)
+    }
+
+    static func physicalURL(of descriptor: Int32) -> URL? {
+        var buffer = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(descriptor, F_GETPATH, &buffer) == 0,
+              let end = buffer.firstIndex(of: 0),
+              let path = String(validating: buffer[..<end], as: UTF8.self) else { return nil }
+        return URL(filePath: path, directoryHint: .isDirectory)
     }
 
     func verifyIdentity() throws {
@@ -306,14 +325,16 @@ private final class DirectoryHandle {
         var held = stat()
         var current = stat()
         try check(fstat(descriptor, &held))
-        try check(fstatat(parent?.descriptor ?? AT_FDCWD, name, &current, AT_SYMLINK_NOFOLLOW))
-        guard held.st_dev == current.st_dev, held.st_ino == current.st_ino else {
-            throw POSIXError(.ESTALE)
+        let flags = selectedPath == nil ? AT_SYMLINK_NOFOLLOW : AT_SYMLINK_NOFOLLOW_ANY
+        try check(fstatat(parent?.descriptor ?? AT_FDCWD, name, &current, flags))
+        guard held.st_dev == current.st_dev, held.st_ino == current.st_ino else { throw POSIXError(.ESTALE) }
+        if let selectedPath, selectedPath != name {
+            try check(fstatat(AT_FDCWD, selectedPath, &current, AT_SYMLINK_NOFOLLOW))
+            guard held.st_dev == current.st_dev, held.st_ino == current.st_ino else { throw POSIXError(.ESTALE) }
         }
     }
 
-    func createPackageDirectory() throws -> DirectoryHandle {
-        let name = "Package"
+    func createPackageDirectory(named name: String = "Package") throws -> DirectoryHandle {
         try check(mkdirat(descriptor, name, 0o700))
         let created = try identity(of: name, type: S_IFDIR)
         do {

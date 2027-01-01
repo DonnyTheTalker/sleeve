@@ -349,6 +349,48 @@ extension LibraryStartupTests {
         await reopened.start()
         #expect(reopened.phase == .ready(saved))
     }
+
+    @Test(arguments: [false, true], [false, true])
+    func failedSaveOffersTheCorrectRetry(creating: Bool, retry: Bool) async throws {
+        let saved = try await createSelection()
+        let selection = try Data(contentsOf: bookmarks.file)
+        let dir = root.appending(component: "Other", directoryHint: .isDirectory)
+        let package = dir.appending(component: "sleeve.library", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        if !creating { try await LibraryPackage.create(at: package) }
+        var storage = bookmarks
+        let fail = Mutex(true)
+        storage.make = { url in
+            if fail.withLock({ $0 }) { throw CocoaError(.fileWriteUnknown) }
+            return try JSONEncoder().encode(url)
+        }
+        let startup = LibraryStartup(bookmarks: storage)
+        await startup.start()
+        startup.chooseAnother()
+        func select() async {
+            if creating { await startup.create(in: dir) } else { await startup.open(package) }
+        }
+        await select()
+        let message = creating ? "Could not save access to the new library. Choose New Library to try again."
+            : "Could not save access to this library. Open it again to retry."
+        #expect(startup.phase == .failed(message))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == (creating ? [] : ["sleeve.library"]))
+        #expect(try Data(contentsOf: bookmarks.file) == selection)
+        startup.retryChoice()
+        #expect(startup.phase == .choosing && startup.canCancelChoice)
+        if retry {
+            fail.withLock { $0 = false }
+            await select()
+            let opened = try await LibraryPackage.open(at: package)
+            #expect(startup.phase == .ready(opened))
+            let active = try #require(try await bookmarks.load())
+            #expect(try await bookmarks.reopen(active) == opened)
+        } else {
+            startup.cancelChoice()
+            #expect(startup.phase == .ready(saved))
+            #expect(try Data(contentsOf: bookmarks.file) == selection)
+        }
+    }
 }
 
 private extension LibraryStartup.Phase {
