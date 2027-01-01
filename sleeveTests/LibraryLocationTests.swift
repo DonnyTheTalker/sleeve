@@ -103,6 +103,116 @@ final class LibraryLocationTests {
 }
 
 extension LibraryLocationTests {
+    private func sampleAlbum() throws -> StoredAlbum {
+        var draft = ManualAlbumDraft(title: "Album", credits: [.init(id: UUID(), name: "Artist")])
+        draft.discs[0].tracks[0].title = "Track"
+        return try draft.makeAlbum()
+    }
+
+    @Test(arguments: [false, true])
+    func canonicalBookmarkKeepsTheSelectedShortcut(clear: Bool) async throws {
+        let saved = try await bookmarks.select(selected, creating: true, expectedID: nil)
+        let physical = saved.url.resolvingSymlinksInPath()
+        try #require(physical.path != saved.url.path)
+        var storage = bookmarks
+        storage.resolve = { _ in (physical, false) }
+        let session = try await storage.session(for: saved)
+        let store = session.artwork
+        let image = try ArtworkOriginal(data: sampleArtwork())
+        let album = try sampleAlbum()
+        try await store.insert(album, cover: image)
+        let owner = ArtworkStore.Owner.cover(edition: album.edition.id, album: album.id)
+        let choice = try await store.selection(for: owner)
+        try #require(try await store.original(for: choice)?.data == image.data)
+        let copy = bin.appending(path: "Albums/sleeve.library")
+        try files.copyItem(at: physical, to: copy)
+        let before = try Data(contentsOf: physical.appending(component: "library.sqlite"))
+        try #require(rename(replacement.path, shortcut.path) == 0)
+
+        let other = try sampleAlbum()
+        await #expect(throws: POSIXError(.ESTALE)) { try await store.selection(for: owner) }
+        await #expect(throws: POSIXError(.ESTALE)) { try await store.original(for: choice) }
+        if clear {
+            await #expect(throws: POSIXError(.ESTALE)) { try await store.clear(choice) }
+        } else {
+            await #expect(throws: POSIXError(.ESTALE)) { try await store.replace(choice, with: image) }
+        }
+        await #expect(throws: POSIXError(.ESTALE)) { try await store.insert(other, cover: nil) }
+        try session.writer.close()
+        let name = try #require(choice.revision?.uuidString)
+        for url in [physical, copy] {
+            #expect(try Data(contentsOf: url.appending(component: "library.sqlite")) == before)
+            let covers = url.appending(component: "Covers")
+            #expect(try files.contentsOfDirectory(atPath: covers.path) == [name])
+            #expect(try Data(contentsOf: covers.appending(component: name)) == image.data)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func queuedArtworkReadRechecksTheShortcut(original: Bool) async throws {
+        let saved = try await bookmarks.select(selected, creating: true, expectedID: nil)
+        let session = try await bookmarks.session(for: saved)
+        defer { try? session.writer.close() }
+        let store = session.artwork
+        let album = try sampleAlbum()
+        try await store.insert(album, cover: ArtworkOriginal(data: sampleArtwork()))
+        let owner = ArtworkStore.Owner.cover(edition: album.edition.id, album: album.id)
+        let choice = try await store.selection(for: owner)
+        try files.copyItem(at: saved.url, to: bin.appending(path: "Albums/sleeve.library"))
+        // Retarget on the database queue after the SELECT, before the result is delivered.
+        try await session.writer.writeWithoutTransaction { [replacement, shortcut] database in
+            database.trace(options: .profile) { event in
+                if case let .profile(statement, _) = event, statement.sql.contains("FROM edition_cover") {
+                    #expect(rename(replacement.path, shortcut.path) == 0)
+                }
+            }
+        }
+        if original {
+            await #expect(throws: POSIXError(.ESTALE)) { try await store.original(for: choice) }
+        } else {
+            await #expect(throws: POSIXError(.ESTALE)) { try await store.selection(for: owner) }
+        }
+        #expect(try files.destinationOfSymbolicLink(atPath: shortcut.path) == bin.path)
+    }
+
+    @Test(arguments: [Change.move, .replaceWithFolder, .replaceWithLink], [false, true])
+    func artworkPublicationRefusesAMovedFolder(_ change: Change, portrait: Bool) async throws {
+        let saved = try await bookmarks.select(selected, creating: true, expectedID: nil)
+        let session = try await bookmarks.session(for: saved)
+        defer { try? session.writer.close() }
+        let album = try sampleAlbum()
+        try await session.artwork.insert(album, cover: nil)
+        let owner: ArtworkStore.Owner = portrait ? .portrait(artist: album.credits[0].id)
+            : .cover(edition: album.edition.id, album: album.id)
+        let folder = saved.url.appending(component: portrait ? "Portraits" : "Covers")
+        let moved = root.appending(component: "Moved")
+        var storage = session.artwork.files
+        let move = storage.move
+        storage.move = { source, name, destination, target in
+            try FileManager.default.moveItem(at: folder, to: moved)
+            if change == .replaceWithFolder {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            } else if change == .replaceWithLink {
+                try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: moved)
+            }
+            try move(source, name, destination, target)
+            Issue.record("Published artwork after its folder moved")
+        }
+        let store = ArtworkStore(writer: session.writer, libraryID: saved.id, files: storage)
+        let choice = try await store.selection(for: owner)
+        let image = try ArtworkOriginal(data: sampleArtwork())
+        await #expect(throws: (any Error).self) { try await store.replace(choice, with: image) }
+        #expect(try files.contentsOfDirectory(atPath: moved.path).isEmpty)
+        if change != .move {
+            #expect(try files.contentsOfDirectory(atPath: folder.path).isEmpty)
+            try files.removeItem(at: folder)
+        }
+        try files.moveItem(at: moved, to: folder)
+        #expect(try await store.selection(for: owner) == choice)
+    }
+}
+
+extension LibraryLocationTests {
     enum Change: CaseIterable {
         case move, replaceWithFolder, replaceWithLink, redirectAfterPublish
     }

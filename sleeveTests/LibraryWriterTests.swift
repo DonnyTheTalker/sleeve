@@ -80,6 +80,25 @@ final class LibraryWriterTests {
         try queue.close()
     }
 
+    @Test
+    func artworkAndAlbumShareOneGrantInWALMode() async throws {
+        let album = sampleAlbum()
+        try await prepareClosedWAL(with: album)
+        do {
+            let session = try await bookmarks.session(for: library)
+            let image = try ArtworkOriginal(data: sampleArtwork())
+            let owner = ArtworkStore.Owner.cover(edition: album.edition.id, album: album.id)
+            let empty = try await session.artwork.selection(for: owner)
+            let saved = try await session.artwork.replace(empty, with: image)
+            #expect(try await session.artwork.original(for: saved)?.data == image.data)
+            #expect(try await AlbumStore(writer: session.writer).album(id: album.id) == album)
+            #expect(access() == [library.url])
+            try session.writer.close()
+        }
+        try await expectRelease()
+        #expect(try await LibraryPackage.open(at: library.url) == library)
+    }
+
     private func prepareClosedWAL(with album: StoredAlbum) async throws {
         let setup = try DatabaseQueue(path: database.path)
         try await AlbumStore(writer: setup).insert(album)
@@ -215,5 +234,157 @@ final class LibraryWriterTests {
         await #expect(throws: LibraryPackage.OpenError.invalidPackage) { try await bookmarks.writer(for: library) }
         #expect(try Data(contentsOf: journal) == Data([42]))
         #expect(access() == [library.url, library.url])
+    }
+}
+
+extension LibraryWriterTests {
+    @Test(arguments: [false, true])
+    func substitutionDuringRetractionStaysRecoverable(occupied: Bool) async throws {
+        let session = try await bookmarks.session(for: library)
+        defer { try? session.writer.close() }
+        var storage = session.artwork.files
+        let revision = UUID()
+        let covers = library.url.appending(component: "Covers")
+        let target = covers.appending(component: revision.uuidString)
+        let first = Data([37, 1, 4])
+        let second = Data([19, 8, 2])
+        let staged = try storage.stage(ArtworkOriginal(data: sampleArtwork()), revision: revision)
+        storage.synchronize = { _, _ in throw POSIXError(.ENOSPC) }
+        let move = storage.move
+        storage.move = { source, oldName, destination, newName in
+            let retracting = source.url.lastPathComponent == "Covers"
+            if retracting { try first.write(to: target, options: .atomic) }
+            try move(source, oldName, destination, newName)
+            if retracting, occupied { try second.write(to: target, options: .withoutOverwriting) }
+        }
+
+        let failure = #expect(throws: (any Error).self) { try storage.publish(staged, in: .cover) }
+        staged.discard()
+        #expect(try Data(contentsOf: target) == (occupied ? second : first))
+        let entries = try files.contentsOfDirectory(atPath: covers.path)
+        if occupied {
+            #expect(entries.count == 2)
+            let error = try #require(failure as? ArtworkFiles.RestorationFailure)
+            #expect(error.primary as? POSIXError == POSIXError(.ENOSPC))
+            #expect(error.restore as? POSIXError == POSIXError(.EEXIST))
+            let recovered = library.url.appending(path: error.recoveryPath)
+            #expect(recovered.deletingLastPathComponent().deletingLastPathComponent().path == covers.path)
+            #expect(try Data(contentsOf: recovered) == first)
+        } else {
+            #expect(failure as? POSIXError == POSIXError(.ENOSPC))
+            #expect(entries == [revision.uuidString])
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func retargetDuringTrackInsertRollsBackAlbumWithoutCover(canonicalBookmark: Bool) async throws {
+        let link = root.appending(component: "Shortcut")
+        let other = root.appending(component: "Other")
+        let copy = other.appending(component: library.url.lastPathComponent)
+        try files.createDirectory(at: other, withIntermediateDirectories: false)
+        try files.copyItem(at: library.url, to: copy)
+        try files.createSymbolicLink(at: link, withDestinationURL: root)
+        let linked = try await LibraryPackage.open(at: link.appending(component: library.url.lastPathComponent))
+        let session = if canonicalBookmark {
+            try await bookmarks.session(for: linked)
+        } else {
+            try await LibraryPackage.session(for: linked, access: .init {})
+        }
+        try await session.writer.write { database in
+            database.add(function: DatabaseFunction("retarget", argumentCount: 0) { _ in
+                try FileManager.default.removeItem(at: link)
+                try FileManager.default.createSymbolicLink(at: link, withDestinationURL: other)
+                return nil
+            })
+            try database.execute(sql: """
+            CREATE TEMP TRIGGER redirect AFTER INSERT ON track WHEN NEW.position = 1
+            BEGIN SELECT retarget(); END;
+            """)
+        }
+
+        var draft = ManualAlbumDraft(title: "Album", credits: [.init(id: UUID(), name: "Artist")])
+        let applied = draft.apply(TrackPaste("First\nSecond"), to: draft.discs[0].id)
+        try #require(applied)
+        let album = try draft.makeAlbum()
+        await #expect(throws: POSIXError(.ESTALE)) { try await session.artwork.insert(album, cover: nil) }
+        try session.writer.close()
+        #expect(try files.destinationOfSymbolicLink(atPath: link.path) == other.path)
+        for location in [library.url, copy] {
+            let opened = try await LibraryPackage.open(at: location)
+            #expect(opened.id == library.id)
+            let reopened = try await LibraryPackage.session(for: opened, access: .init {})
+            defer { try? reopened.writer.close() }
+            try await reopened.writer.read { (database: Database) throws in
+                for table in ["album", "artist", "edition", "recording", "track", "rating_session"] {
+                    #expect(try Int.fetchOne(database, sql: "SELECT count(*) FROM \(table)") == 0)
+                }
+            }
+        }
+    }
+
+    @Test(arguments: ["Covers", "Portraits"])
+    func unreadableFolderIsIsolated(_ folder: String) async throws {
+        let album = sampleAlbum()
+        let setup = try await bookmarks.writer(for: library)
+        try await AlbumStore(writer: setup).insert(album)
+        try await RatingStore(writer: setup).setAlbumScore(.tierA, albumID: album.id, at: .now)
+        try setup.close()
+
+        let url = library.url.appending(component: folder)
+        let path = url.path
+        try #require(chmod(path, folder == "Covers" ? 0o300 : 0o111) == 0)
+        defer { #expect(chmod(path, 0o700) == 0) }
+        #expect(throws: (any Error).self) { try self.files.contentsOfDirectory(atPath: path) }
+        let opened = try await LibraryPackage.open(at: library.url)
+        let writer = try await bookmarks.writer(for: opened)
+        #expect(try await AlbumStore(writer: writer).album(id: album.id) == album)
+        let ratings = RatingStore(writer: writer)
+        #expect(try await ratings.rating(for: album.id)?.score == .tierA)
+        try await ratings.setAlbumScore(.tierS, albumID: album.id, at: .now)
+        try writer.close()
+
+        let session = try await bookmarks.session(for: opened)
+        defer { try? session.writer.close() }
+        let shared = RatingStore(writer: session.writer)
+        #expect(try await shared.rating(for: album.id)?.score == .tierS)
+        try await shared.setAlbumScore(.tierA, albumID: album.id, at: .now)
+        #expect(try await shared.rating(for: album.id)?.score == .tierA)
+        let second = sampleAlbum()
+        try await session.artwork.insert(second, cover: nil)
+        #expect(try await AlbumStore(writer: session.writer).album(id: second.id) == second)
+
+        let cover = ArtworkStore.Owner.cover(edition: album.edition.id, album: album.id)
+        let portrait = ArtworkStore.Owner.portrait(artist: album.credits[0].id)
+        let blocked = folder == "Covers" ? cover : portrait
+        let available = folder == "Covers" ? portrait : cover
+        let image = try ArtworkOriginal(data: sampleArtwork())
+        await #expect(throws: LibraryPackage.OpenError.inaccessible) {
+            try await session.artwork.selection(for: blocked)
+        }
+        let empty = try await session.artwork.selection(for: available)
+        let saved = try await session.artwork.replace(empty, with: image)
+        #expect(try await session.artwork.original(for: saved)?.data == image.data)
+        if folder == "Covers" {
+            let rejected = sampleAlbum()
+            await #expect(throws: LibraryPackage.OpenError.inaccessible) {
+                try await session.artwork.insert(rejected, cover: image)
+            }
+            #expect(try await AlbumStore(writer: session.writer).album(id: rejected.id) == nil)
+        }
+        try #require(chmod(path, 0o700) == 0)
+        try await checkDeniedFolderIdentity(url, session: session, saved: saved)
+        #expect(try await session.artwork.selection(for: available) == saved)
+    }
+
+    private func checkDeniedFolderIdentity(
+        _ folder: URL, session: LibraryPackage.Session, saved: ArtworkStore.Selection
+    ) async throws {
+        let moved = root.appending(component: "Moved")
+        try files.moveItem(at: folder, to: moved)
+        defer { try? files.moveItem(at: moved, to: folder) }
+        await #expect(throws: (any Error).self) { try await session.artwork.clear(saved) }
+        try files.createSymbolicLink(at: folder, withDestinationURL: moved)
+        defer { try? files.removeItem(at: folder) }
+        await #expect(throws: (any Error).self) { try await session.artwork.clear(saved) }
     }
 }
