@@ -42,6 +42,69 @@ final class AlbumStoreTests {
     }
 
     @Test
+    func manualArtistsIncludeArtistsWithoutAnAlbum() async throws {
+        let artist = first
+        try await queue.write { database in
+            try database.execute(
+                sql: "INSERT INTO artist (id, name) VALUES (?, ?)", arguments: [artist.id, artist.name]
+            )
+        }
+        let choice = LibraryArtist(id: artist.id, name: artist.name, albums: [])
+        #expect(try await store.manualArtists() == [choice])
+    }
+
+    @Test
+    func manualAlbumReusesTheExactChosenArtistAfterReopening() async throws {
+        let artist = StoredAlbum.Artist(id: UUID(), name: " Iris ")
+        let recording = StoredAlbum.Recording(id: UUID(), title: "Drift", durationSeconds: nil, credits: [artist])
+        let track = StoredAlbum.Track(disc: 1, position: 1, recording: recording)
+        try await store.insert(album(credits: [artist], tracks: [track]))
+
+        let choices = try await store.manualArtists()
+        let chosen = try #require(choices.first)
+        var draft = ManualAlbumDraft()
+        draft.title = "Relay"
+        draft.credits = [.init(id: chosen.id, name: chosen.name)]
+        draft.discs[0].tracks[0].title = "Return"
+        let added = try draft.makeAlbum()
+        try await store.insert(added)
+
+        try queue.close()
+        _ = try await LibraryPackage.open(at: package)
+        let reopened = try DatabaseQueue(path: package.appending(component: "library.sqlite").path)
+        let saved = try await AlbumStore(writer: reopened).album(id: added.id)
+        try reopened.close()
+        #expect(saved?.credits == [artist])
+        #expect(saved?.edition.tracks.first?.recording.credits == [artist])
+    }
+
+    @Test
+    func equalManualTrackTitlesKeepIndependentGradesAfterReopening() async throws {
+        var draft = ManualAlbumDraft()
+        draft.title = "Signals"
+        draft.credits = [first]
+        draft.discs[0].tracks = [.init(title: "Drift"), .init(title: "Drift")]
+        let added = try draft.makeAlbum()
+        try await store.insert(added)
+        let ids = added.edition.tracks.map(\.recording.id)
+        try #require(ids.count == 2)
+        let ratings = RatingStore(writer: queue)
+        let date = Date(timeIntervalSince1970: 100)
+        try await ratings.setRecordingGrade(.tierA, recordingID: ids[1], albumID: added.id, at: date)
+
+        try queue.close()
+        _ = try await LibraryPackage.open(at: package)
+        let reopened = try DatabaseQueue(path: package.appending(component: "library.sqlite").path)
+        let saved = try await AlbumStore(writer: reopened).album(id: added.id)
+        let rating = try await RatingStore(writer: reopened).rating(for: added.id)
+        try reopened.close()
+        #expect(saved == added)
+        let graded = AlbumRating.Track(disc: 1, position: 2, recordingID: ids[1], grade: .tierA)
+        let unrated = AlbumRating.Track(disc: 1, position: 1, recordingID: ids[0], grade: nil)
+        #expect(rating?.tracks == [graded, unrated])
+    }
+
+    @Test
     func summariesKeepAlbumGradeIndependentOfTrackProgress() async throws {
         let recording = StoredAlbum.Recording(id: UUID(), title: "Drift", durationSeconds: nil, credits: [first])
         let track = StoredAlbum.Track(disc: 1, position: 1, recording: recording)
@@ -200,5 +263,43 @@ final class AlbumStoreTests {
     private func album(credits: [StoredAlbum.Artist], tracks: [StoredAlbum.Track]) -> StoredAlbum {
         let edition = StoredAlbum.Edition(id: UUID(), title: "Standard", tracks: tracks)
         return StoredAlbum(id: UUID(), title: "Signals", year: 2005, credits: credits, edition: edition)
+    }
+}
+
+extension AlbumStoreTests {
+    @Test
+    func manualArtistsIncludeRecordingCreditsWithoutChangingAlbumTiles() async throws {
+        let recording = StoredAlbum.Recording(
+            id: UUID(), title: "Drift", durationSeconds: nil, credits: [first, second]
+        )
+        let opening = StoredAlbum.Track(disc: 1, position: 1, recording: recording)
+        let repeatTrack = StoredAlbum.Track(disc: 2, position: 1, recording: recording)
+        let original = album(credits: [first], tracks: [opening, repeatTrack])
+        try await store.insert(original)
+
+        let summary = AlbumStore.Summary(id: original.id, title: original.title, year: original.year, credits: [first],
+                                         grade: nil, ratedCount: 0, trackCount: 2)
+        let lead = LibraryArtist(id: first.id, name: first.name, albums: [summary])
+        let guest = LibraryArtist(id: second.id, name: second.name, albums: [summary])
+        let expected = [lead, guest].sorted { $0.id.uuidString < $1.id.uuidString }
+        let choices = try await store.manualArtists()
+        #expect(choices == expected)
+        let summaries = try await store.summaries()
+        #expect(LibraryArtist.grouped(summaries) == [lead])
+        #expect(lead.manualCreditContext == "Signals (2005)")
+        #expect(guest.manualCreditContext == "Signals (2005) \u{00B7} Track credit")
+
+        let match = choices.first { $0.manualCreditContext == guest.manualCreditContext }
+        let chosen = try #require(match)
+        #expect(chosen.id == second.id)
+        var draft = ManualAlbumDraft()
+        draft.title = "Relay"
+        draft.credits = [.init(id: chosen.id, name: chosen.name)]
+        draft.discs[0].tracks[0].title = "Return"
+        let added = try draft.makeAlbum()
+        try await store.insert(added)
+        let saved = try await store.album(id: added.id)
+        #expect(saved?.credits == [second])
+        #expect(saved?.edition.tracks.first?.recording.credits == [second])
     }
 }
