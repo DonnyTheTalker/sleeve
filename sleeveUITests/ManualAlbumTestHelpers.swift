@@ -31,32 +31,29 @@
 
         private func alertButton(_ name: String) -> XCUIElement? {
             let matches = alertButtons(name)
-            let ready = NSPredicate(
-                format: "SUBQUERY(allElementsBoundByIndex, $b, $b.enabled == YES AND $b.hittable == YES).@count > 0"
-            )
-            let expectation = XCTNSPredicateExpectation(predicate: ready, object: matches)
+            // A hittable wrapper must not end the wait while its native action is still appearing.
+            let nativeMatches = matches.matching(NSPredicate(format: "identifier BEGINSWITH 'action-button-'"))
+            let ready = NSPredicate(format: """
+            SUBQUERY(native.allElementsBoundByIndex, $b, $b.enabled == YES AND $b.hittable == YES).@count > 0
+            OR (native.count == 0 AND
+                SUBQUERY(named.allElementsBoundByIndex, $b, $b.enabled == YES AND $b.hittable == YES).@count > 0)
+            """)
+            let queries = ["native": nativeMatches, "named": matches]
+            let expectation = XCTNSPredicateExpectation(predicate: ready, object: queries)
             let result = XCTWaiter.wait(for: [expectation], timeout: 5)
-            let buttons = matches.allElementsBoundByIndex
+            let native = nativeMatches.allElementsBoundByIndex
+            let buttons = native.isEmpty ? matches.allElementsBoundByIndex : native
             let enabled = buttons.filter { $0.exists && $0.isEnabled }
             let hits = enabled.filter(\.isHittable)
-            guard result == .completed, let button = uniqueTarget(hits) else {
-                let reason = result == .completed ? "no unique hit target" : "not ready"
-                XCTFail("\(name): \(reason); found=\(buttons.count), enabled=\(enabled.count), hittable=\(hits.count)")
+            let frames = hits.map(\.frame)
+            guard result == .completed, hits.count == 1, let button = hits.first,
+                  let frame = frames.first, !frame.isEmpty, !frame.isInfinite
+            else {
+                let counts = "named=\(matches.count), native=\(native.count), enabled=\(enabled.count)"
+                XCTFail("Alert \(name): \(counts), hit frames=\(frames)")
                 return nil
             }
             return button
-        }
-
-        /// Accept multiple accessibility paths only if they describe one physical button.
-        private func uniqueTarget(_ buttons: [XCUIElement]) -> XCUIElement? {
-            guard let first = buttons.first else { return nil }
-            let frame = first.frame
-            guard !frame.isEmpty, !frame.isInfinite else { return nil }
-            for button in buttons.dropFirst() {
-                guard button.frame == frame, button.identifier == first.identifier,
-                      button.title == first.title, button.label == first.label else { return nil }
-            }
-            return first
         }
 
         private func checkAlertDismissed(_ name: String) {
