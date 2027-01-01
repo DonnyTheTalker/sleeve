@@ -5,11 +5,11 @@ struct ManualArtistCredits: View {
     @Binding var credits: [StoredAlbum.Artist]
     @Binding var creating: Bool
     @Binding var choosing: Bool
+    @Binding var name: String
     @FocusState.Binding var focus: ManualFocus?
     let stacked: Bool
     let inline: Bool
-
-    @State private var name = ""
+    let showingDialog: Bool
 
     var body: some View {
         let horizontal = inline && credits.count <= 2 && !creating
@@ -113,7 +113,7 @@ struct ManualArtistCredits: View {
                             identifier: "manual.artistName", prompt: "Artist name")
             HStack(spacing: 10) {
                 Button("Cancel") { closeEntry() }
-                    .keyboardShortcut(.cancelAction)
+                    .keyboardShortcut(showingDialog ? nil : .cancelAction)
                     .accessibilityLabel("Cancel new artist")
                 Button("Create artist") {
                     credits.append(StoredAlbum.Artist(id: UUID(), name: trimmedName))

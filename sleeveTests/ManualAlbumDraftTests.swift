@@ -27,6 +27,169 @@ struct ManualAlbumDraftTests {
     }
 
     @Test
+    func advanceRequiresAValidCurrentRowAndPrefersTheExistingNextTrack() {
+        var disc = ManualAlbumDraft.Disc()
+        let first = disc.tracks[0].id
+        let next = ManualAlbumDraft.Track()
+        disc.tracks.append(next)
+        disc.tracks[0].title = " \t"
+        let blank = disc.advance(after: first)
+        #expect(blank == nil)
+        disc.tracks[0].title = "Drift"
+        disc.tracks[0].duration = "1:60"
+        let invalid = disc.advance(after: first)
+        #expect(invalid == nil)
+        disc.tracks[0].duration = " 1:59 "
+        let original = disc
+        let missing = disc.advance(after: UUID())
+        let destination = disc.advance(after: first)
+        #expect(missing == nil)
+        #expect(destination == next.id)
+        #expect(disc == original)
+        #expect(disc.trackCount == 2)
+    }
+
+    @Test
+    func returnAppendsOnePlaceholderPerDiscWithoutSavingIt() throws {
+        var draft = validDraft()
+        draft.discs.append(.init(tracks: [.init(title: "Relay")]))
+        for index in draft.discs.indices {
+            let first = draft.discs[index].tracks[0].id
+            let next = draft.discs[index].advance(after: first)
+            let placeholder = try #require(next)
+            let repeated = draft.discs[index].advance(after: first)
+            let blocked = draft.discs[index].advance(after: placeholder)
+            #expect(repeated == placeholder)
+            #expect(blocked == nil)
+            #expect(draft.discs[index].tracks.map(\.id) == [first, placeholder])
+            #expect(draft.discs[index].trackCount == 1)
+        }
+
+        draft.discs[0].tracks[1].title = "Arc"
+        draft.discs[0].tracks[1].duration = "0:03"
+        #expect(draft.discs[0].trackCount == 2)
+        let second = draft.discs[0].tracks[1].id
+        _ = draft.discs[0].advance(after: second)
+        #expect(draft.discs[0].trackCount == 2)
+        let original = draft
+        #expect(draft.validationError == nil)
+        let tracks = try draft.makeAlbum().edition.tracks
+        #expect(tracks.map(\.recording.title) == ["Drift", "Arc", "Relay"])
+        #expect(tracks.map(\.recording.durationSeconds) == [nil, 3, nil])
+        #expect(tracks.map(\.disc) == [1, 1, 2])
+        #expect(tracks.map(\.position) == [1, 2, 1])
+        #expect(draft == original)
+    }
+
+    @Test
+    func onlyAnUntouchedAutomaticLastRowCanBeSkipped() throws {
+        var draft = validDraft()
+        let first = draft.discs[0].tracks[0].id
+        let next = draft.discs[0].advance(after: first)
+        try #require(next != nil)
+        draft.discs[0].tracks[1].title = ""
+        draft.discs[0].tracks[1].duration = ""
+        #expect(draft.discs[0].trackCount == 1)
+        #expect(draft.validationError == nil)
+        draft.discs[0].tracks.swapAt(0, 1)
+        #expect(draft.discs[0].trackCount == 2)
+        expectInvalid(draft)
+        draft.discs[0].tracks.swapAt(0, 1)
+        #expect(draft.validationError == nil)
+        draft.discs[0].tracks.append(.init(title: "Relay"))
+        #expect(draft.discs[0].trackCount == 3)
+        expectInvalid(draft)
+        draft.discs[0].tracks.removeLast()
+        draft.discs[0].tracks.removeFirst()
+        #expect(draft.discs[0].trackCount == 0)
+        expectInvalid(draft)
+    }
+
+    @Test(arguments: [true, false])
+    func clearingEitherFieldKeepsTheEditedRowRequired(automatic: Bool) throws {
+        var draft = validDraft()
+        if automatic {
+            let first = draft.discs[0].tracks[0].id
+            let next = draft.discs[0].advance(after: first)
+            try #require(next != nil)
+        } else {
+            draft.discs[0].tracks.append(.init())
+            #expect(draft.discs[0].trackCount == 2)
+            expectInvalid(draft)
+        }
+
+        var titled = draft
+        titled.discs[0].tracks[1].title = "Relay"
+        #expect(titled.validationError == nil)
+        titled.discs[0].tracks[1].title = ""
+        #expect(titled.discs[0].trackCount == 2)
+        expectInvalid(titled)
+
+        draft.discs[0].tracks[1].duration = "0:30"
+        #expect(draft.discs[0].trackCount == 2)
+        expectInvalid(draft)
+        draft.discs[0].tracks[1].duration = ""
+        #expect(draft.discs[0].trackCount == 2)
+        expectInvalid(draft)
+    }
+
+    @Test
+    func dirtyStateReflectsEnteredTextCreditsAndChangesToTheInitialLayout() {
+        var draft = ManualAlbumDraft()
+        #expect(!draft.hasChanges)
+        draft.title = "Signal"
+        #expect(draft.hasChanges)
+        draft.title = ""
+        draft.year = "2"
+        #expect(draft.hasChanges)
+        draft.year = ""
+        draft.credits = [.init(id: UUID(), name: "Circuit")]
+        #expect(draft.hasChanges)
+        draft.credits = []
+        draft.discs[0].tracks[0].title = "Drift"
+        #expect(draft.hasChanges)
+        draft.discs[0].tracks[0].title = ""
+        draft.discs[0].tracks[0].duration = "0:"
+        #expect(draft.hasChanges)
+        draft.discs[0].tracks[0].duration = ""
+        #expect(!draft.hasChanges)
+        draft.discs.append(.init())
+        #expect(draft.hasChanges)
+        draft.discs.removeLast()
+        draft.discs[0].tracks.append(.init())
+        #expect(draft.hasChanges)
+        draft.discs[0].tracks = []
+        #expect(draft.hasChanges)
+    }
+
+    @Test
+    func duplicateWarningRequiresAnAlbumCreditByIDAndNeverMerges() throws {
+        var draft = validDraft()
+        let lead = draft.credits[0]
+        let guest = StoredAlbum.Artist(id: UUID(), name: lead.name)
+        let other = StoredAlbum.Artist(id: UUID(), name: lead.name)
+        let saved = AlbumStore.Summary(id: UUID(), title: "  SiGnAls\n", year: 2005, credits: [other, lead],
+                                       grade: nil, ratedCount: 0, trackCount: 1)
+        let artists = LibraryArtist.grouped([saved], including: [(guest, saved.id)])
+        draft.title = " signals  "
+        draft.credits = [guest]
+        #expect(!draft.isDuplicate(in: artists))
+        draft.credits = [.init(id: UUID(), name: lead.name)]
+        #expect(!draft.isDuplicate(in: artists))
+        draft.credits.append(lead)
+        #expect(draft.isDuplicate(in: artists))
+        #expect(draft.validationError == nil)
+        let added = try draft.makeAlbum()
+        #expect(added.id != saved.id)
+        #expect(added.title == "signals")
+        #expect(added.credits == draft.credits)
+        draft.title = "Signal"
+        #expect(!draft.isDuplicate(in: artists))
+    }
+}
+
+extension ManualAlbumDraftTests {
+    @Test
     func submissionTrimsTitlesButPreservesSelectedCreditsAndNumericTitles() throws {
         var draft = validDraft()
         draft.title = "\t 12  34 \n"

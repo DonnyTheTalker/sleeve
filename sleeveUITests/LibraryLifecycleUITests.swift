@@ -2,7 +2,7 @@
     import XCTest
 
     final class LibraryLifecycleUITests: XCTestCase {
-        @MainActor private lazy var app = XCUIApplication()
+        @MainActor private(set) lazy var app = XCUIApplication()
 
         @MainActor
         func testReopensCreatedLibraryAfterQuit() throws {
@@ -76,27 +76,15 @@
             try quit()
         }
 
-        @MainActor func testManualAlbumCancelAndReenter() throws {
+        @MainActor
+        func testManualAlbumCancelAndReenter() throws {
             let original = try startDraft()
-            enter("title", " ")
-            XCTAssertFalse(app.buttons["manual.save"].isEnabled)
-            app.typeKey("a", modifierFlags: .command)
-            let title = String(repeating: "w", count: 35)
-            enter("title", title, focused: true)
-            fitArtistTiles(width: 360, exact: true)
-            XCTAssertTrue(app.buttons["manual.save"].isEnabled)
-            capture("Manual narrow overflow")
-            enter("artistName", "ash", after: "manual.newArtist")
-            app.typeKey(.escape, modifierFlags: [])
-            XCTAssertTrue(app.textFields["manual.artistName"].waitForNonExistence(timeout: 5))
-            let fields = [app.textFields["manual.title"], app.textFields["manual.track.1.1.title"]]
-            XCTAssertEqual(fields.map { $0.value as? String }, [title, "low"])
-            app.buttons["manual.cancel"].click()
+            checkDirtyCancellation()
             XCTAssertTrue(window.staticTexts["No artists yet"].waitForExistence(timeout: 5))
             capture("Manual cancelled")
-            app.buttons["manual.add"].click()
+            manualButton("manual.add").click()
             XCTAssertTrue(app.buttons["manual.save"].waitForExistence(timeout: 5))
-            XCTAssertEqual(fields.map { $0.value as? String }, ["", ""])
+            XCTAssertEqual(draftTitles, ["", ""])
             capture("Manual re-entered")
             app.typeKey(.escape, modifierFlags: [])
             XCTAssertTrue(app.buttons["manual.save"].waitForNonExistence(timeout: 5))
@@ -105,7 +93,52 @@
             try quit()
         }
 
-        @MainActor func testManualAlbumsAfterQuit() throws {
+        @MainActor
+        func testManualAlbumReturnAndSave() throws {
+            let original = try startDraft()
+            fitArtistTiles(width: 840, exact: true)
+            enter("title", "drift")
+            advanceToExistingTrack()
+            let titles = ["low", "rise", "ash", "mist", "rain", "dawn"]
+            appendTracksWithReturn(titles)
+            capture("Manual ready for Command Return")
+            app.typeKey(.return, modifierFlags: .command)
+            XCTAssertTrue(window.staticTexts["0/\(titles.count) rated"].waitForExistence(timeout: 10))
+            XCTAssertEqual(manualTrackTitles, titles)
+            try quitAndReopen(original)
+            let album = window.buttons["drift"]
+            XCTAssertTrue(album.waitForExistence(timeout: 10))
+            XCTAssertEqual(album.value as? String, "0/\(titles.count)")
+            try quit()
+        }
+
+        @MainActor
+        func testManualSingleAlbumAfterQuit() throws {
+            let original = try startDraft()
+            enter("title", "echo")
+            manualButton("manual.save").click()
+            checkEcho(track: "low")
+            try quitAndReopen(original)
+            let album = window.buttons["echo"]
+            XCTAssertTrue(album.waitForExistence(timeout: 10))
+            XCTAssertEqual(album.value as? String, "0/1")
+            try quit()
+        }
+
+        @MainActor
+        func testManualDuplicateAlbumConfirmation() throws {
+            let original = try startDraft()
+            let firstID = addRatedOriginalAlbum()
+            confirmDuplicateAlbum()
+            backToArtists()
+            addAlbumForNamesake()
+            try quitAndReopen(original)
+            checkSeparateAlbums(originalID: firstID)
+            try quit()
+        }
+
+        @MainActor
+        func testManualAlbumsAfterQuit() throws {
             let original = try startDraft()
             enter("title", "arc")
             enter("track.1.2.title", "1979", after: "manual.addTrack.1", focused: true)
@@ -191,7 +224,7 @@
     }
 
     @MainActor
-    private extension LibraryLifecycleUITests {
+    extension LibraryLifecycleUITests {
         var window: XCUIElement { app.windows.firstMatch }
         var tracks: XCUIElement { window.scrollViews["album.tracks"] }
 
@@ -261,39 +294,6 @@
                 XCTAssertEqual(window.frame.width, size.width, accuracy: 2)
                 XCTAssertEqual(window.frame.height, size.height, accuracy: 2)
             }
-        }
-
-        func startDraft() throws -> UUID {
-            let original = try createLibrary()
-            fitArtistTiles()
-            XCTAssertTrue(app.buttons["manual.add"].wait(for: \.isHittable, toEqual: true, timeout: 5))
-            app.buttons["manual.add"].click()
-            XCTAssertTrue(app.textFields["manual.title"].wait(for: \.isHittable, toEqual: true, timeout: 5))
-            capture("Manual blank")
-            try useEnglishKeyboard()
-            enter("artistName", "iris", after: "manual.newArtist")
-            enter("track.1.1.title", "low", after: "manual.createArtist")
-            return original
-        }
-
-        func enter(_ id: String, _ text: String, after buttons: String..., focused: Bool = false) {
-            for name in buttons {
-                let button = app.buttons[name]
-                XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5))
-                button.click()
-            }
-            let field = app.textFields["manual.\(id)"]
-            XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 5))
-            if !focused { field.click() }
-            for key in text { app.typeKey(String(key), modifierFlags: []) }
-            XCTAssertEqual(field.value as? String, text)
-        }
-
-        func checkManualTracks() {
-            XCTAssertTrue(window.staticTexts["arc"].waitForExistence(timeout: 10))
-            let rows = tracks.buttons.allElementsBoundByIndex.filter { $0.identifier.hasPrefix("album.track.") }
-            XCTAssertEqual(rows.map(\.identifier), ["album.track.1.1", "album.track.1.2", "album.track.2.1"])
-            XCTAssertEqual(rows.map { $0.label.isEmpty ? $0.title : $0.label }, ["1979", "low", "ebb"])
         }
 
         func filterPaperCoast() throws {

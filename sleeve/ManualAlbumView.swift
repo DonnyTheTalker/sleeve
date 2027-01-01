@@ -9,8 +9,16 @@ struct ManualAlbumView: View {
 
     @State private var draft = ManualAlbumDraft()
     @State private var creatingArtist = false
+    @State private var artistName = ""
     @State private var choosingArtist = false
+    @State private var removingDisc: UUID?
+    @State private var confirmingDiscard = false
+    @State private var confirmingDuplicate = false
     @FocusState private var focus: ManualFocus?
+
+    private var showingDialog: Bool {
+        choosingArtist || removingDisc != nil || confirmingDiscard || confirmingDuplicate
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -26,11 +34,25 @@ struct ManualAlbumView: View {
         .background(Color(red: 0.12, green: 0.12, blue: 0.13))
         .disabled(isSaving)
         .onAppear { focus = .title }
+        .alert("Discard changes?", isPresented: $confirmingDiscard) {
+            Button("Keep Editing", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
+            Button("Discard", role: .destructive, action: cancel)
+        } message: {
+            Text("This album and any new artists will not be added to your library.")
+        }
+        .alert("Add as a separate album?", isPresented: $confirmingDuplicate) {
+            Button("Cancel", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
+            Button("Add Anyway", action: save)
+        } message: {
+            Text("An album with this title by the same artist is already in your library.")
+        }
     }
 
     private func header(compact: Bool) -> some View {
         let discs = draft.discs.count
-        let tracks = draft.discs.reduce(0) { $0 + $1.tracks.count }
+        let tracks = draft.discs.reduce(0) { $0 + $1.trackCount }
         let discCount = discs == 1 ? "1 disc" : "\(discs) discs"
         return HStack(spacing: 12) {
             if !compact {
@@ -69,8 +91,11 @@ struct ManualAlbumView: View {
                         .overlay(alignment: .bottom) {
                             if stacked { Divider() }
                         }
-                    ManualTrackList(discs: $draft.discs, focus: $focus, stacked: stacked, compact: compact)
-                        .padding(compact ? 16 : 24)
+                    ManualTrackList(
+                        discs: $draft.discs, removingDisc: $removingDisc, focus: $focus,
+                        stacked: stacked, compact: compact
+                    )
+                    .padding(compact ? 16 : 24)
                 }
             }
             .background(alignment: .leading) {
@@ -91,8 +116,11 @@ struct ManualAlbumView: View {
                     reader.scrollTo(focus, anchor: focus == .artistName ? .center : nil)
                 }
             }
-            .onChange(of: stacked) {
-                if let focus { reader.scrollTo(focus) }
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
+                guard let focus, old.containerSize != new.containerSize || old.contentSize != new.contentSize else {
+                    return
+                }
+                reader.scrollTo(focus)
             }
         }
     }
@@ -110,7 +138,7 @@ struct ManualAlbumView: View {
                 if !stacked { Divider() }
                 ManualArtistCredits(
                     artists: artists, credits: $draft.credits, creating: $creatingArtist, choosing: $choosingArtist,
-                    focus: $focus, stacked: stacked, inline: inline
+                    name: $artistName, focus: $focus, stacked: stacked, inline: inline, showingDialog: showingDialog
                 )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -147,22 +175,18 @@ struct ManualAlbumView: View {
             ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 6))
             : AnyLayout(HStackLayout(spacing: 16))
         let issue = creatingArtist ? "Create or cancel the new artist." : draft.validationError
+        let shortcuts = !creatingArtist && !showingDialog
         return layout {
             Text(isSaving ? "Saving album…" : issue ?? "")
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
-                Button("Cancel", action: cancel)
-                    .keyboardShortcut(creatingArtist || choosingArtist ? nil : .cancelAction)
+                Button("Cancel", action: requestCancel)
+                    .keyboardShortcut(shortcuts ? .cancelAction : nil)
                     .accessibilityIdentifier("manual.cancel")
-                Button("Add to library") {
-                    guard !isSaving, !creatingArtist, let album = try? draft.makeAlbum() else { return }
-                    submit(album)
-                }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("manual.save")
-                .disabled(issue != nil)
+                ManualSaveButton(action: requestSave)
+                    .disabled(issue != nil || showingDialog)
             }
             .controlSize(.large)
             .fixedSize()
@@ -171,6 +195,82 @@ struct ManualAlbumView: View {
         .padding(.vertical, narrow ? 10 : 14)
         .background(.white.opacity(0.04))
         .overlay(alignment: .top) { Divider() }
+    }
+
+    private func requestCancel() {
+        guard !isSaving, !showingDialog else { return }
+        if draft.hasChanges || !artistName.isEmpty {
+            confirmingDiscard = true
+        } else {
+            cancel()
+        }
+    }
+
+    private func requestSave() {
+        guard !isSaving, !showingDialog, !creatingArtist, draft.validationError == nil else { return }
+        if draft.isDuplicate(in: artists) {
+            confirmingDuplicate = true
+        } else {
+            save()
+        }
+    }
+
+    private func save() {
+        guard !isSaving, !creatingArtist, let album = try? draft.makeAlbum() else { return }
+        submit(album)
+    }
+}
+
+struct ManualSaveButton: NSViewRepresentable {
+    let action: () -> Void
+
+    func makeNSView(context _: Context) -> SaveButton {
+        let button = SaveButton(frame: .zero)
+        button.title = "Add to library"
+        button.bezelStyle = .push
+        button.target = button
+        button.action = #selector(SaveButton.activate)
+        button.controlSize = .large
+        button.bezelColor = .controlAccentColor
+        button.focusRingType = .exterior
+        button.setAccessibilityLabel(button.title)
+        button.setAccessibilityIdentifier("manual.save")
+        return button
+    }
+
+    func updateNSView(_ button: SaveButton, context: Context) {
+        button.isEnabled = context.environment.isEnabled
+        button.onSave = action
+    }
+
+    final class SaveButton: NSButton {
+        var onSave: (() -> Void)?
+
+        /// Allow direct focus without overriding the system Tab order.
+        override var acceptsFirstResponder: Bool { isEnabled }
+
+        @objc func activate() {
+            onSave?()
+        }
+
+        override func keyDown(with event: NSEvent) {
+            if window?.firstResponder === self, handleReturn(event, modifiers: []) { return }
+            super.keyDown(with: event)
+        }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            // A Return key equivalent would make this the window's default button.
+            handleReturn(event, modifiers: .command) || super.performKeyEquivalent(with: event)
+        }
+
+        private func handleReturn(_ event: NSEvent, modifiers: NSEvent.ModifierFlags) -> Bool {
+            guard isEnabled, window?.isKeyWindow == true, !isHiddenOrHasHiddenAncestor,
+                  event.type == .keyDown, event.charactersIgnoringModifiers == "\r",
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]) == modifiers
+            else { return false }
+            if !event.isARepeat { performClick(nil) }
+            return true
+        }
     }
 }
 

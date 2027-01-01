@@ -4,18 +4,72 @@ struct ManualAlbumDraft: Equatable, Sendable {
     struct Disc: Identifiable, Equatable, Sendable {
         let id = UUID()
         var tracks = [Track()]
+
+        var trackCount: Int { albumTracks.count }
+
+        fileprivate var albumTracks: ArraySlice<Track> {
+            guard let last = tracks.last, last.isAutomatic,
+                  last.title.isEmpty, last.duration.isEmpty else { return tracks[...] }
+            return tracks.dropLast()
+        }
+
+        mutating func advance(after id: UUID) -> UUID? {
+            guard let index = tracks.firstIndex(where: { $0.id == id }),
+                  !tracks[index].title.trimmed.isEmpty, tracks[index].hasValidDuration else { return nil }
+            if index + 1 < tracks.count { return tracks[index + 1].id }
+
+            let next = Track(isAutomatic: true)
+            tracks.append(next)
+            return next.id
+        }
     }
 
     struct Track: Identifiable, Equatable, Sendable {
         let id = UUID()
-        var title = ""
-        var duration = ""
+        var title = "" {
+            didSet {
+                if title != oldValue { isAutomatic = false }
+            }
+        }
+
+        var duration = "" {
+            didSet {
+                if duration != oldValue { isAutomatic = false }
+            }
+        }
+
+        private(set) var isAutomatic = false
+
+        fileprivate var hasValidDuration: Bool {
+            let value = duration.trimmed
+            return value.isEmpty || ManualAlbumDraft.durationSeconds(value) != nil
+        }
     }
 
     var title = ""
     var year = ""
     var credits: [StoredAlbum.Artist] = []
     var discs = [Disc()]
+
+    var hasChanges: Bool {
+        guard title.isEmpty, year.isEmpty, credits.isEmpty, discs.count == 1,
+              discs[0].tracks.count == 1 else { return true }
+        let track = discs[0].tracks[0]
+        return !track.title.isEmpty || !track.duration.isEmpty
+    }
+
+    func isDuplicate(in artists: [LibraryArtist]) -> Bool {
+        let name = title.trimmed
+        guard !name.isEmpty, !credits.isEmpty else { return false }
+        let selected = Set(credits.map(\.id))
+        return artists.contains { artist in
+            guard selected.contains(artist.id) else { return false }
+            return artist.albums.contains { album in
+                album.title.trimmed.caseInsensitiveCompare(name) == .orderedSame &&
+                    album.credits.contains { $0.id == artist.id }
+            }
+        }
+    }
 
     var validationError: String? {
         guard !title.trimmed.isEmpty else { return "Enter an album title." }
@@ -34,7 +88,7 @@ struct ManualAlbumDraft: Equatable, Sendable {
     func makeAlbum() throws -> StoredAlbum {
         if let validationError { throw ValidationError(errorDescription: validationError) }
         let tracks = discs.enumerated().flatMap { discIndex, disc in
-            disc.tracks.enumerated().map { index, track in
+            disc.albumTracks.enumerated().map { index, track in
                 let recording = StoredAlbum.Recording(
                     id: UUID(), title: track.title.trimmed,
                     durationSeconds: Self.durationSeconds(track.duration.trimmed), credits: credits
@@ -57,16 +111,16 @@ struct ManualAlbumDraft: Equatable, Sendable {
         for (discIndex, disc) in discs.enumerated() {
             let number = discIndex + 1
             guard discIDs.insert(disc.id).inserted else { return "Remove the duplicate disc \(number)." }
-            guard !disc.tracks.isEmpty else { return "Add a track to disc \(number)." }
-            for (index, track) in disc.tracks.enumerated() {
+            let tracks = disc.albumTracks
+            guard !tracks.isEmpty else { return "Add a track to disc \(number)." }
+            for (index, track) in tracks.enumerated() {
                 guard trackIDs.insert(track.id).inserted else {
                     return "Remove the duplicate track \(index + 1) on disc \(number)."
                 }
                 guard !track.title.trimmed.isEmpty else {
                     return "Enter a title for track \(index + 1) on disc \(number)."
                 }
-                let duration = track.duration.trimmed
-                if !duration.isEmpty, Self.durationSeconds(duration) == nil {
+                if !track.hasValidDuration {
                     return "Use m:ss for track \(index + 1) on disc \(number) or leave the duration blank."
                 }
             }

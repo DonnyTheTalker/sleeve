@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ManualTrackList: View {
     @Binding var discs: [ManualAlbumDraft.Disc]
+    @Binding var removingDisc: UUID?
     @FocusState.Binding var focus: ManualFocus?
     let stacked: Bool
     let compact: Bool
@@ -28,7 +29,8 @@ struct ManualTrackList: View {
             ForEach($discs) { $disc in
                 if let index = discs.firstIndex(where: { $0.id == disc.id }) {
                     ManualDisc(
-                        disc: $disc, focus: $focus, number: index + 1, stacked: stacked,
+                        disc: $disc, confirmingRemoval: removalBinding(for: disc.id),
+                        focus: $focus, number: index + 1, stacked: stacked,
                         compact: compact, canRemove: discs.count > 1
                     ) {
                         discs.remove(at: index)
@@ -38,6 +40,13 @@ struct ManualTrackList: View {
         }
         .font(.system(size: 14, weight: .medium))
         .buttonStyle(.borderless)
+    }
+
+    private func removalBinding(for id: UUID) -> Binding<Bool> {
+        Binding(
+            get: { removingDisc == id },
+            set: { removingDisc = $0 ? id : nil }
+        )
     }
 
     private var columns: some View {
@@ -58,14 +67,13 @@ struct ManualTrackList: View {
 
 private struct ManualDisc: View {
     @Binding var disc: ManualAlbumDraft.Disc
+    @Binding var confirmingRemoval: Bool
     @FocusState.Binding var focus: ManualFocus?
     let number: Int
     let stacked: Bool
     let compact: Bool
     let canRemove: Bool
     let remove: () -> Void
-
-    @State private var confirmingRemoval = false
 
     private var gap: CGFloat { compact ? 6 : 12 }
 
@@ -99,7 +107,7 @@ private struct ManualDisc: View {
             Text("Disc \(number)")
                 .fontWeight(.semibold)
                 .accessibilityAddTraits(.isHeader)
-            Text(ManualTrackList.countLabel(disc.tracks.count))
+            Text(ManualTrackList.countLabel(disc.trackCount))
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
@@ -153,13 +161,19 @@ private struct ManualDisc: View {
                 .accessibilityHidden(true)
             ManualTextField(text: track.title, focus: $focus, field: .track(trackID), label: "Title of \(label)",
                             identifier: "\(identifier).title", prompt: "Track title", plain: stacked)
-                .onSubmit { focus = .duration(trackID) }
+                .onSubmit {
+                    if !track.wrappedValue.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        focus = .duration(trackID)
+                    }
+                }
             ManualTextField(text: track.duration, focus: $focus, field: .duration(trackID),
                             label: "Duration of \(label), optional, minutes and seconds",
                             identifier: "\(identifier).duration", prompt: "m:ss", plain: stacked, centered: true)
                 .frame(width: compact ? 72 : 116)
                 .onSubmit {
-                    if position < disc.tracks.count { focus = .track(disc.tracks[position].id) }
+                    if let next = disc.advance(after: trackID) {
+                        focus = .track(next)
+                    }
                 }
             ManualRemoveButton(label: "Remove \(label)") {
                 disc.tracks.remove(at: index)
