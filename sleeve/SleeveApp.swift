@@ -48,7 +48,7 @@ struct SleeveApp: App {
             .frame(minWidth: 360, maxWidth: .infinity, minHeight: minimumHeight, maxHeight: .infinity)
             .background(Color(nsColor: .textBackgroundColor))
             .preferredColorScheme(.dark)
-            .alert("Rating changes", isPresented: Binding(
+            .alert(startup.manualEntry == nil ? "Rating changes" : "Add album", isPresented: Binding(
                 get: { !startup.isSaving && startup.saveFailure != nil },
                 set: { if !$0 { startup.acknowledgeSaveFailure() } }
             )) {

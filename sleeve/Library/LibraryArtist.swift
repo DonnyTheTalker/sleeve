@@ -5,10 +5,18 @@ struct LibraryArtist: Identifiable, Equatable, Sendable {
     let name: String
     let albums: [AlbumStore.Summary]
 
-    static func grouped(_ albums: [AlbumStore.Summary]) -> [LibraryArtist] {
+    static func grouped(
+        _ albums: [AlbumStore.Summary],
+        including artists: [(artist: StoredAlbum.Artist, albumID: UUID?)] = []
+    ) -> [LibraryArtist] {
         var groups: [UUID: (name: String, albums: [UUID: AlbumStore.Summary])] = [:]
+        var guests: [UUID: [StoredAlbum.Artist]] = [:]
+        for (artist, albumID) in artists {
+            groups[artist.id] = (artist.name, [:])
+            if let albumID { guests[albumID, default: []].append(artist) }
+        }
         for album in albums {
-            for artist in album.credits {
+            for artist in album.credits + (guests[album.id] ?? []) {
                 groups[artist.id, default: (artist.name, [:])].albums[album.id] = album
             }
         }

@@ -2,25 +2,20 @@
     import XCTest
 
     final class LibraryLifecycleUITests: XCTestCase {
-        @MainActor private lazy var app = XCUIApplication()
+        @MainActor private(set) lazy var app = XCUIApplication()
 
         @MainActor
         func testReopensCreatedLibraryAfterQuit() throws {
-            createLibrary()
+            let original = try createLibrary()
             XCTAssertTrue(window.staticTexts["No artists yet"].waitForExistence(timeout: 10))
-            let original = try openedLibraryID()
-            try quit()
-
-            reopenLibrary()
+            try quitAndReopen(original)
             XCTAssertTrue(window.staticTexts["No artists yet"].waitForExistence(timeout: 10))
-            XCTAssertEqual(try openedLibraryID(), original)
             try quit()
         }
 
         @MainActor
         func testReopensAlbumGradesAndManualOrderAfterQuit() throws {
-            createLibrary(seedAlbum: true)
-            let original = try openedLibraryID()
+            let original = try createLibrary(seedAlbum: true)
             checkTile("0/3", "0/2", filter: "", capture: "Artists before rating")
             openAlbum(.soundLines)
             XCTAssertTrue(window.buttons["album.grade.?"].isSelected)
@@ -35,10 +30,7 @@
             app.typeKey(.upArrow, modifierFlags: .option)
             checkSavedRatings()
             capture("Reordered before quit")
-            try quit()
-
-            reopenLibrary()
-            XCTAssertEqual(try openedLibraryID(), original)
+            try quitAndReopen(original)
             checkTile("A", "0/2", filter: "", capture: "Artists after reopen")
             openAlbum(.soundLines)
             checkSavedRatings()
@@ -48,8 +40,7 @@
 
         @MainActor
         func testFilteredAlbumsRefreshOnReturnAndReopenIndependently() throws {
-            createLibrary(seedAlbum: true)
-            let original = try openedLibraryID()
+            let original = try createLibrary(seedAlbum: true)
             try filterPaperCoast()
 
             openAlbum(.soundLines)
@@ -75,10 +66,7 @@
             capture("Second album graded")
             backToArtists()
             checkTile("1/3", "B", filter: "coast", capture: "Independent grades")
-            try quit()
-
-            reopenLibrary()
-            XCTAssertEqual(try openedLibraryID(), original)
+            try quitAndReopen(original)
             checkTile("1/3", "B", filter: "", capture: "Progress and grade after reopen")
             openAlbum(.across)
             XCTAssertTrue(window.buttons["album.grade.B"].isSelected)
@@ -89,13 +77,104 @@
         }
 
         @MainActor
-        func testAlbumListScrollsIndependently() throws {
-            createLibrary(seedAlbum: true)
-            let original = try openedLibraryID()
+        func testManualAlbumCancelAndReenter() throws {
+            let original = try startDraft()
+            checkDirtyCancellation()
+            XCTAssertTrue(window.staticTexts["No artists yet"].waitForExistence(timeout: 5))
+            capture("Manual cancelled")
+            manualButton("manual.add").click()
+            XCTAssertTrue(app.buttons["manual.save"].waitForExistence(timeout: 5))
+            XCTAssertEqual(draftTitles, ["", ""])
+            capture("Manual re-entered")
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(app.buttons["manual.save"].waitForNonExistence(timeout: 5))
+            try quitAndReopen(original)
+            XCTAssertTrue(window.staticTexts["No artists yet"].waitForExistence(timeout: 10))
             try quit()
+        }
 
-            reopenLibrary()
-            XCTAssertEqual(try openedLibraryID(), original)
+        @MainActor
+        func testManualAlbumReturnAndSave() throws {
+            let original = try startDraft()
+            fitArtistTiles(width: 840, exact: true)
+            enter("title", "drift")
+            advanceToExistingTrack()
+            let titles = ["low", "rise", "ash", "mist", "rain", "dawn"]
+            appendTracksWithReturn(titles)
+            capture("Manual ready for Command Return")
+            app.typeKey(.return, modifierFlags: .command)
+            XCTAssertTrue(window.staticTexts["0/\(titles.count) rated"].waitForExistence(timeout: 10))
+            XCTAssertEqual(manualTrackTitles, titles)
+            try quitAndReopen(original)
+            let album = window.buttons["drift"]
+            XCTAssertTrue(album.waitForExistence(timeout: 10))
+            XCTAssertEqual(album.value as? String, "0/\(titles.count)")
+            try quit()
+        }
+
+        @MainActor
+        func testManualSingleAlbumAfterQuit() throws {
+            let original = try startDraft()
+            enter("title", "echo")
+            manualButton("manual.save").click()
+            checkEcho(track: "low")
+            try quitAndReopen(original)
+            let album = window.buttons["echo"]
+            XCTAssertTrue(album.waitForExistence(timeout: 10))
+            XCTAssertEqual(album.value as? String, "0/1")
+            try quit()
+        }
+
+        @MainActor
+        func testManualDuplicateAlbumConfirmation() throws {
+            let original = try startDraft()
+            let firstID = addRatedOriginalAlbum()
+            confirmDuplicateAlbum()
+            backToArtists()
+            addAlbumForNamesake()
+            try quitAndReopen(original)
+            checkSeparateAlbums(originalID: firstID)
+            try quit()
+        }
+
+        @MainActor
+        func testManualAlbumsAfterQuit() throws {
+            let original = try startDraft()
+            enter("title", "arc")
+            enter("track.1.2.title", "1979", after: "manual.addTrack.1", focused: true)
+            enter("track.2.1.title", "ebb", after: "Move track 2 on disc 1 up", "manual.addDisc")
+            capture("Manual wide")
+            fitArtistTiles(width: 840, exact: true)
+            capture("Manual stacked")
+            app.buttons["manual.save"].click()
+            checkManualTracks()
+            capture("Manual saved")
+            gradeTrackS(1)
+            backToArtists()
+            XCTAssertTrue(window.staticTexts["iris"].waitForExistence(timeout: 5))
+            capture("Manual nonempty")
+            enter("title", "sea", after: "manual.add", "manual.chooseArtist", "iris")
+            enter("year", "2008")
+            enter("track.1.1.title", "new")
+            enter("track.1.1.duration", "1:23")
+            app.buttons["manual.save"].click()
+            XCTAssertTrue(window.staticTexts["sea"].waitForExistence(timeout: 10))
+            try quitAndReopen(original)
+            XCTAssertTrue(window.staticTexts["1 artist"].waitForExistence(timeout: 10))
+            let (sea, arc) = (window.buttons["sea, 2008"], window.buttons["arc"])
+            XCTAssertEqual([sea, arc].map { $0.value as? String }, ["0/1", "1/3"])
+            XCTAssertLessThan(sea.frame.midY, arc.frame.midY)
+            capture("Manual reopened")
+            arc.click()
+            checkManualTracks()
+            XCTAssertEqual(track(1).value as? String, "Disc 1, track 1, S")
+            try quit()
+        }
+
+        @MainActor
+        func testAlbumListScrollsIndependently() throws {
+            let original = try createLibrary(seedAlbum: true)
+            try quitAndReopen(original)
             XCTAssertTrue(window.textFields["Filter artists"].waitForExistence(timeout: 10))
             fitArtistTiles(exact: true)
 
@@ -145,11 +224,11 @@
     }
 
     @MainActor
-    private extension LibraryLifecycleUITests {
+    extension LibraryLifecycleUITests {
         var window: XCUIElement { app.windows.firstMatch }
         var tracks: XCUIElement { window.scrollViews["album.tracks"] }
 
-        func createLibrary(seedAlbum: Bool = false) {
+        func createLibrary(seedAlbum: Bool = false) throws -> UUID {
             continueAfterFailure = false
             app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
             app.launchEnvironment["SLEEVE_UI_TEST"] = "lifecycle"
@@ -158,12 +237,15 @@
             launch()
             XCTAssertTrue(window.staticTexts["Choose Library"].waitForExistence(timeout: 10))
             window.buttons["New Library…"].click()
+            return try openedLibraryID()
         }
 
-        func reopenLibrary() {
+        func quitAndReopen(_ original: UUID) throws {
+            try quit()
             app.launchEnvironment["SLEEVE_UI_TEST_SEED_ALBUM"] = nil
             app.launchEnvironment["SLEEVE_UI_TEST"] = "lifecycle-reopen"
             launch()
+            XCTAssertEqual(try openedLibraryID(), original)
         }
 
         func launch() {
@@ -200,9 +282,9 @@
             }
         }
 
-        func fitArtistTiles(exact: Bool = false) {
+        func fitArtistTiles(width: CGFloat = 900, exact: Bool = false) {
             let frame = window.frame
-            let size = CGSize(width: 900, height: 600)
+            let size = CGSize(width: width, height: 600)
             guard frame.size != size, exact || frame.width < size.width || frame.height < size.height else { return }
             let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
                 .withOffset(CGVector(dx: -3, dy: -3))

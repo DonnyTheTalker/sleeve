@@ -10,6 +10,7 @@ final class LibraryWorkspaceTests {
     private let startup: LibraryStartup
     private let original: LibraryPackage.Descriptor
     private let albumID = UUID()
+    private var copy: URL { root.appending(component: "Copy.library", directoryHint: .isDirectory) }
 
     init() async throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -40,7 +41,6 @@ final class LibraryWorkspaceTests {
         #expect(startup.phase == .ready(original))
         #expect(startup.selectedAlbumID == albumID)
 
-        let copy = root.appending(component: "Copy.library", directoryHint: .isDirectory)
         try FileManager.default.copyItem(at: original.url, to: copy)
         startup.chooseAnother()
         await startup.open(copy)
@@ -216,9 +216,12 @@ final class LibraryWorkspaceTests {
         #expect(!startup.isSaving)
     }
 
-    @Test(arguments: [false, true])
-    func finderWaitsForSavesAndFailureAcknowledgement(failing: Bool) async throws {
-        let copy = root.appending(component: "Copy.library", directoryHint: .isDirectory)
+    enum SaveOutcome: CaseIterable {
+        case success, acknowledgeBeforeReply, acknowledgeAfterReply
+    }
+
+    @Test(arguments: SaveOutcome.allCases)
+    func finderWaitsForSavesAndFailureAcknowledgement(outcome: SaveOutcome) async throws {
         try FileManager.default.copyItem(at: original.url, to: copy)
         let saves = startup.ratingSaves(for: albumID, in: original)
         try #require(saves.begin())
@@ -226,23 +229,30 @@ final class LibraryWorkspaceTests {
         startup.openFromFinder(original.url)
         startup.openFromFinder(copy)
         #expect(startup.phase == .ready(original))
-        if failing {
+        if outcome != .success {
             await expectQuit(allowed: false) {
                 saves.end("Could not save the track order.")
                 #expect(startup.phase == .ready(original))
                 saves.end(nil)
+                if outcome == .acknowledgeBeforeReply { startup.acknowledgeSaveFailure() }
             }
         } else {
             saves.end(nil)
             #expect(startup.phase == .ready(original))
             saves.end(nil)
         }
-        if failing {
+        if outcome == .acknowledgeAfterReply {
             #expect(startup.saveFailure == "Could not save the track order.")
             #expect(startup.phase == .ready(original))
             startup.acknowledgeSaveFailure()
         }
-        #expect(startup.phase == .busy)
+        if outcome != .acknowledgeBeforeReply { #expect(startup.phase == .busy) }
+        await waitForFinder()
+        #expect(startup.phase == .ready(.init(url: copy, id: original.id)))
+        #expect(startup.selectedAlbumID == nil)
+    }
+
+    private func waitForFinder() async {
         while startup.phase == .busy {
             await withCheckedContinuation { continuation in
                 withObservationTracking {
@@ -252,7 +262,139 @@ final class LibraryWorkspaceTests {
                 }
             }
         }
-        #expect(startup.phase == .ready(.init(url: copy, id: original.id)))
+    }
+}
+
+extension LibraryWorkspaceTests {
+    private func startEntry() async throws -> LibraryStartup.ManualEntry {
+        startup.selectAlbum(nil, in: original)
+        _ = try await startup.albumStore(for: original)
+        startup.beginManualEntry(in: original)
+        return try #require(startup.manualEntry)
+    }
+
+    @Test(arguments: [false, true])
+    func finderReopeningOriginalAfterManualSaveKeepsNewSelection(throughCopy: Bool) async throws {
+        if throughCopy { try FileManager.default.copyItem(at: original.url, to: copy) }
+        let entry = try await startEntry()
+        if throughCopy { startup.openFromFinder(copy) }
+        startup.openFromFinder(original.url)
+        let save = try #require(startup.submitManualAlbum(sampleAlbum(), from: entry))
+        await save.value
+        await waitForFinder()
+        #expect(startup.phase == .ready(original))
+        #expect(startup.selectedAlbumID == albumID)
+    }
+
+    @Test
+    func manualSaveRegistersOnceBeforeImmediateQuitAndReopensUnrated() async throws {
+        let entry = try await startEntry()
+        let album = sampleAlbum()
+        let allowed = await withCheckedContinuation { continuation in
+            let save = startup.submitManualAlbum(album, from: entry)
+            #expect(save != nil)
+            #expect(startup.isSaving)
+            #expect(startup.submitManualAlbum(album, from: entry) == nil)
+            startup.cancelManualEntry(entry)
+            #expect(startup.manualEntry == entry)
+            let deferred = startup.deferTermination { continuation.resume(returning: $0) }
+            if !deferred { continuation.resume(returning: false) }
+        }
+        #expect(allowed)
+        #expect(!startup.isSaving)
+        #expect(startup.manualEntry == nil)
+        #expect(startup.selectedAlbumID == album.id)
+        #expect(try await LibraryPackage.open(at: original.url) == original)
+        let store = try await startup.albumStore(for: original)
+        #expect(try await store.album(id: album.id) == album)
+        let summaries = try await store.summaries()
+        #expect(summaries.map(\.id) == [album.id])
+        #expect(summaries.first?.ratedCount == 0)
+        let rating = try #require(try await RatingStore(writer: store.writer).rating(for: album.id))
+        #expect(rating.startedAt == nil)
+        #expect(rating.grade == nil)
+        await expectQuit(allowed: true)
+    }
+
+    @Test
+    func manualEntryRejectsWrongPagesStaleActionsAndTermination() async throws {
+        let store = try await startup.albumStore(for: original)
+        startup.beginManualEntry(in: original)
+        #expect(startup.manualEntry == nil)
+        startup.selectAlbum(nil, in: original)
+        startup.beginManualEntry(in: .init(url: copy, id: original.id))
+        #expect(startup.manualEntry == nil)
+
+        startup.beginManualEntry(in: original)
+        let cancelled = try #require(startup.manualEntry)
+        startup.cancelManualEntry(cancelled)
+        #expect(startup.canChangeLibrary)
+        startup.beginManualEntry(in: original)
+        let current = try #require(startup.manualEntry)
+        startup.cancelManualEntry(cancelled)
+        #expect(startup.submitManualAlbum(sampleAlbum(), from: cancelled) == nil)
+        #expect(startup.manualEntry == current)
+        #expect(try await store.summaries().isEmpty)
+        await expectQuit(allowed: true) {
+            #expect(startup.submitManualAlbum(sampleAlbum(), from: current) == nil)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func failedManualInsertKeepsEditorAndDefersFinderUntilRetryOrCancel(retry: Bool) async throws {
+        try FileManager.default.copyItem(at: original.url, to: copy)
+        let entry = try await startEntry()
+        let store = try await startup.albumStore(for: original)
+        try await store.writer.write { database in
+            try database.execute(sql: """
+            CREATE TEMP TRIGGER fail_session BEFORE INSERT ON rating_session
+            BEGIN SELECT RAISE(ABORT, 'internal detail'); END
+            """)
+        }
+        startup.chooseAnother()
+        startup.selectAlbum(albumID, in: original)
+        startup.openFromFinder(original.url)
+        startup.openFromFinder(copy)
+        #expect(startup.phase == .ready(original))
+        let album = sampleAlbum()
+        try #require(startup.submitManualAlbum(album, from: entry) != nil)
+        await expectQuit(allowed: false)
+        #expect(startup.saveFailure == "Could not add the album to the library.")
+        #expect(startup.submitManualAlbum(album, from: entry) == nil)
         #expect(startup.selectedAlbumID == nil)
+        let count = try await store.writer.read { database in
+            try Int.fetchOne(database, sql: """
+            SELECT (SELECT count(*) FROM album) + (SELECT count(*) FROM artist) + (SELECT count(*) FROM recording)
+            """)
+        }
+        #expect(count == 0)
+
+        await expectQuit(allowed: false) { startup.acknowledgeSaveFailure() }
+        #expect(startup.saveFailure == nil)
+        #expect(startup.phase == .ready(original))
+        #expect(startup.manualEntry == entry)
+        if retry {
+            try await store.writer.write { try $0.execute(sql: "DROP TRIGGER fail_session") }
+            let second = try #require(startup.submitManualAlbum(album, from: entry))
+            await second.value
+        } else {
+            startup.cancelManualEntry(entry)
+        }
+        try await checkFinderDestination(expectedOriginal: retry ? album : nil)
+    }
+
+    private func checkFinderDestination(expectedOriginal: StoredAlbum?) async throws {
+        await waitForFinder()
+        let destination = LibraryPackage.Descriptor(url: copy, id: original.id)
+        try #require(startup.phase == .ready(destination))
+        #expect(startup.manualEntry == nil)
+        #expect(startup.selectedAlbumID == nil)
+        let other = try await startup.albumStore(for: destination)
+        #expect(try await other.summaries().isEmpty)
+        startup.chooseAnother()
+        await startup.open(original.url)
+        let reopened = try await startup.albumStore(for: original)
+        #expect(try await reopened.album(id: albumID) == expectedOriginal)
+        await expectQuit(allowed: true)
     }
 }

@@ -57,39 +57,58 @@ struct AlbumStore: Sendable {
     }
 
     func summaries() async throws -> [Summary] {
-        try await writer.read { database in
-            let artists = try Row.fetchAll(database, sql: """
-            SELECT album_id, artist_id, artist.name FROM album_credit
-            LEFT JOIN artist ON artist.id = artist_id
-            ORDER BY album_id, position
-            """)
-            var credits: [UUID: [StoredAlbum.Artist]] = [:]
-            for row in artists {
-                let id: UUID = try row.decode(forColumn: "album_id")
-                try credits[id, default: []].append(StoredAlbum.Artist(row: row))
-            }
+        try await writer.read { try Self.summaries(in: $0) }
+    }
 
-            // Version 1 has one saved edition per album. Count positions before attaching artist credits.
-            let albums = try Row.fetchAll(database, sql: """
-            SELECT album.id, album.title, album.year, rating_session.grade,
-                   count(recording_grade.grade) AS rated_count, count(track.position) AS track_count
-            FROM album
-            LEFT JOIN rating_session ON rating_session.album_id = album.id
-            LEFT JOIN edition ON edition.album_id = album.id
-            LEFT JOIN track ON track.edition_id = edition.id
-            LEFT JOIN recording_grade ON recording_grade.recording_id = track.recording_id
-            GROUP BY album.id
-            ORDER BY album.title COLLATE NOCASE, album.year, album.id
+    func manualArtists() async throws -> [LibraryArtist] {
+        try await writer.read { database in
+            // Recording credits give the picker context without changing album credits or artist tiles.
+            let rows = try Row.fetchAll(database, sql: """
+            SELECT DISTINCT artist.id AS artist_id, artist.name, edition.album_id
+            FROM artist
+            LEFT JOIN recording_credit ON recording_credit.artist_id = artist.id
+            LEFT JOIN track USING (recording_id)
+            LEFT JOIN edition ON edition.id = track.edition_id
             """)
-            return try albums.map { row in
-                let id: UUID = try row.decode(forColumn: "id")
-                guard let artists = credits[id] else { throw StoreError.incompleteAlbum }
-                return try Summary(
-                    id: id, title: row.decode(forColumn: "title"), year: row.decode(forColumn: "year"),
-                    credits: artists, grade: row.decode(forColumn: "grade"),
-                    ratedCount: row.decode(forColumn: "rated_count"), trackCount: row.decode(forColumn: "track_count")
-                )
+            let artists = try rows.map { row in
+                try (artist: StoredAlbum.Artist(row: row), albumID: row.decode(UUID?.self, forColumn: "album_id"))
             }
+            return try LibraryArtist.grouped(Self.summaries(in: database), including: artists)
+        }
+    }
+
+    private static func summaries(in database: Database) throws -> [Summary] {
+        let artists = try Row.fetchAll(database, sql: """
+        SELECT album_id, artist_id, artist.name FROM album_credit
+        LEFT JOIN artist ON artist.id = artist_id
+        ORDER BY album_id, position
+        """)
+        var credits: [UUID: [StoredAlbum.Artist]] = [:]
+        for row in artists {
+            let id: UUID = try row.decode(forColumn: "album_id")
+            try credits[id, default: []].append(StoredAlbum.Artist(row: row))
+        }
+
+        // Version 1 has one saved edition per album. Count positions before attaching artist credits.
+        let albums = try Row.fetchAll(database, sql: """
+        SELECT album.id, album.title, album.year, rating_session.grade,
+               count(recording_grade.grade) AS rated_count, count(track.position) AS track_count
+        FROM album
+        LEFT JOIN rating_session ON rating_session.album_id = album.id
+        LEFT JOIN edition ON edition.album_id = album.id
+        LEFT JOIN track ON track.edition_id = edition.id
+        LEFT JOIN recording_grade ON recording_grade.recording_id = track.recording_id
+        GROUP BY album.id
+        ORDER BY album.title COLLATE NOCASE, album.year, album.id
+        """)
+        return try albums.map { row in
+            let id: UUID = try row.decode(forColumn: "id")
+            guard let artists = credits[id] else { throw StoreError.incompleteAlbum }
+            return try Summary(
+                id: id, title: row.decode(forColumn: "title"), year: row.decode(forColumn: "year"),
+                credits: artists, grade: row.decode(forColumn: "grade"),
+                ratedCount: row.decode(forColumn: "rated_count"), trackCount: row.decode(forColumn: "track_count")
+            )
         }
     }
 

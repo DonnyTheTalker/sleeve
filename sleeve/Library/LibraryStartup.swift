@@ -15,12 +15,14 @@ final class LibraryStartup {
 
     private(set) var phase: Phase = .busy
     private(set) var selectedAlbumID: UUID?
+    private(set) var manualEntry: ManualEntry?
     private let bookmarks: LibraryBookmarks?
     #if DEBUG
         private(set) var lifecycle: LibraryLifecycleFixture?
     #endif
     private var didStart = false
     private var pendingFinderURLs: [URL] = []
+    private var pendingManualSelection: (library: LibraryPackage.Descriptor, albumID: UUID)?
     private var writer: Task<DatabaseQueue, Error>?
     private var closing: Task<Void, Error>?
     private var pendingSaves = 0
@@ -38,7 +40,8 @@ final class LibraryStartup {
     }
 
     var isSaving: Bool { pendingSaves > 0 }
-    var canChangeLibrary: Bool { !isSaving && saveFailure == nil && terminationReply == nil }
+    var isIdle: Bool { !isSaving && saveFailure == nil && terminationReply == nil }
+    var canChangeLibrary: Bool { isIdle && manualEntry == nil }
 
     init() {
         #if DEBUG
@@ -123,8 +126,10 @@ final class LibraryStartup {
     }
 
     private func closeAndReply() {
+        // Acknowledging a failure before the task runs must not approve a pending Quit.
+        let failed = saveFailure != nil
         Task {
-            if saveFailure == nil {
+            if !failed {
                 do {
                     try await closeWriter()
                 } catch {
@@ -133,7 +138,9 @@ final class LibraryStartup {
             }
             let reply = terminationReply
             terminationReply = nil
-            reply?(saveFailure == nil)
+            let allowed = !failed && saveFailure == nil
+            reply?(allowed)
+            if !allowed { processFinderRequests() }
         }
     }
 
@@ -152,7 +159,9 @@ final class LibraryStartup {
         saveFailure = nil
         processFinderRequests()
     }
+}
 
+extension LibraryStartup {
     func start() async {
         guard !didStart, let bookmarks else { return }
         didStart = true
@@ -222,6 +231,7 @@ final class LibraryStartup {
     /// Wait for the current write (including stale bookmark renewal) before opening the next URL.
     private func finish(_ result: Phase) {
         guard !pendingFinderURLs.isEmpty else {
+            pendingManualSelection = nil
             phase = result
             return
         }
@@ -247,7 +257,13 @@ final class LibraryStartup {
             #if DEBUG
                 if selection == .create { try await lifecycle?.seedIfRequested(opened) }
             #endif
-            selectedAlbumID = nil
+            // Validate every Finder open, including copies that share the original UUID.
+            if selection == .finder, let target = pendingManualSelection {
+                let samePackage = opened.id == target.library.id && opened.url.path == target.library.url.path
+                selectedAlbumID = samePackage ? target.albumID : nil
+            } else {
+                selectedAlbumID = nil
+            }
             previousLibrary = nil
             expectedID = nil
             finish(.ready(opened))
@@ -280,6 +296,46 @@ final class LibraryStartup {
             "This folder already contains sleeve.library. Choose a different folder."
         default:
             "Could not access the library. Check its location and permissions."
+        }
+    }
+}
+
+extension LibraryStartup {
+    struct ManualEntry: Equatable {
+        let id = UUID()
+        let library: LibraryPackage.Descriptor
+    }
+
+    func beginManualEntry(in library: LibraryPackage.Descriptor) {
+        guard phase == .ready(library), selectedAlbumID == nil, canChangeLibrary, writer != nil else { return }
+        manualEntry = ManualEntry(library: library)
+    }
+
+    func cancelManualEntry(_ entry: ManualEntry) {
+        guard manualEntry == entry, isIdle else { return }
+        manualEntry = nil
+        processFinderRequests()
+    }
+
+    @discardableResult
+    func submitManualAlbum(_ album: StoredAlbum, from entry: ManualEntry) -> Task<Void, Never>? {
+        guard manualEntry == entry, phase == .ready(entry.library), selectedAlbumID == nil,
+              isIdle, let writer else { return nil }
+        // Quit can arrive before the task starts. Register now and keep the Artists writer.
+        pendingSaves += 1
+        return Task {
+            do {
+                let queue = try await writer.value
+                try await AlbumStore(writer: queue).insert(album)
+                selectedAlbumID = album.id
+                if !pendingFinderURLs.isEmpty {
+                    pendingManualSelection = (entry.library, album.id)
+                }
+                manualEntry = nil
+                finishSave(nil)
+            } catch {
+                finishSave("Could not add the album to the library.")
+            }
         }
     }
 }

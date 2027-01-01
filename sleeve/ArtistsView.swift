@@ -4,18 +4,24 @@ import SwiftUI
 struct ArtistsView: View {
     private let artists: [LibraryArtist]
     private let filter: Binding<String>?
+    private let addAlbum: (() -> Void)?
     private let openAlbum: (UUID) -> Void
     @State private var localFilter = ""
 
     init() {
         artists = []
         filter = nil
+        addAlbum = nil
         openAlbum = { _ in }
     }
 
-    init(artists: [LibraryArtist], filter: Binding<String>, openAlbum: @escaping (UUID) -> Void) {
+    init(
+        artists: [LibraryArtist], filter: Binding<String>,
+        addAlbum: @escaping () -> Void, openAlbum: @escaping (UUID) -> Void
+    ) {
         self.artists = artists
         self.filter = filter
+        self.addAlbum = addAlbum
         self.openAlbum = openAlbum
     }
 
@@ -43,6 +49,15 @@ struct ArtistsView: View {
                 Spacer(minLength: 10)
                 ArtistFilterField(filter: query)
                     .frame(minWidth: 130, maxWidth: 220)
+                if let addAlbum {
+                    Button("Add album…", systemImage: "plus", action: addAlbum)
+                        .labelStyle(.iconOnly)
+                        .controlSize(.large)
+                        .accessibilityLabel("Add album")
+                        .accessibilityIdentifier("manual.add")
+                        .help("Add album…")
+                        .padding(.leading, 10)
+                }
             }
             .padding(.horizontal, 16)
             .frame(height: 50)
@@ -112,6 +127,7 @@ struct ArtistsView: View {
 
 private struct ArtistFilterField: View {
     @Binding var filter: String
+    @Environment(\.isEnabled) private var isEnabled
     @FocusState private var isFilterFocused: Bool
 
     var body: some View {
@@ -135,7 +151,11 @@ private struct ArtistFilterField: View {
                     }
                 }
                 .accessibilityLabel("Filter artists")
+                .onChange(of: isEnabled) {
+                    if !isEnabled { isFilterFocused = false }
+                }
                 .onExitCommand {
+                    guard isEnabled else { return }
                     if filter.isEmpty {
                         isFilterFocused = false
                     } else {

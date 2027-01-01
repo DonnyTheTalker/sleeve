@@ -7,15 +7,35 @@ final class ArtistsLayoutTests: XCTestCase {
     func testEmptyArtistsFitsNarrowAndRegularWindows() throws {
         let sizes = [CGSize(width: 360, height: 320), CGSize(width: 900, height: 600)]
         try render(ArtistsView(), named: "Artists", sizes: sizes)
+        let empty = ArtistsView(artists: [], filter: .constant(""), addAlbum: {}, openAlbum: { _ in })
+        try render(empty, named: "Empty library", sizes: sizes)
+        let filtered = ArtistsView(artists: syntheticArtists, filter: .constant("No match"),
+                                   addAlbum: {}, openAlbum: { _ in })
+        try render(filtered, named: "No matches", sizes: sizes)
     }
 
     @MainActor
     func testSavedArtistsFitNarrowRegularAndWideWindows() throws {
-        let grid = ArtistsView(artists: syntheticArtists, filter: .constant("")) { _ in }
+        let grid = ArtistsView(artists: syntheticArtists, filter: .constant(""), addAlbum: {}, openAlbum: { _ in })
         let sizes = [CGSize(width: 360, height: 320), CGSize(width: 900, height: 600),
                      CGSize(width: 1440, height: 900)]
         try render(grid, named: "Saved artists", sizes: sizes) { bitmap in
             XCTAssertTrue(self.containsGrade(bitmap), "The first graded album should be visible without scrolling")
+        }
+    }
+
+    @MainActor
+    func testManualAlbumSheetCoversTheGridAtMinimumAndDeskSizes() throws {
+        let artists = syntheticArtists
+        let grid = ArtistsView(artists: artists, filter: .constant(""), addAlbum: {}, openAlbum: { _ in })
+        let url = URL(filePath: "/Test.library", directoryHint: .isDirectory)
+        let library = LibraryPackage.Descriptor(url: url, id: UUID())
+        let sheet = grid.manualAlbumSheet(for: .init(library: library)) { _ in
+            ManualAlbumView(artists: artists, isSaving: false, cancel: {}, submit: { _ in })
+        }
+        let sizes = [CGSize(width: 360, height: 320), CGSize(width: 900, height: 600)]
+        try render(sheet, named: "Manual album", sizes: sizes) { bitmap in
+            XCTAssertFalse(self.containsGrade(bitmap), "The artist's grade should be hidden behind the editor")
         }
     }
 
@@ -65,7 +85,7 @@ final class ArtistsLayoutTests: XCTestCase {
 
     @MainActor
     private func render(
-        _ artists: ArtistsView, named name: String, sizes: [CGSize], check: (NSBitmapImageRep) -> Void = { _ in }
+        _ artists: some View, named name: String, sizes: [CGSize], check: (NSBitmapImageRep) -> Void = { _ in }
     ) throws {
         let controller = NSHostingController(rootView: artists)
         let window = NSWindow(contentViewController: controller)
