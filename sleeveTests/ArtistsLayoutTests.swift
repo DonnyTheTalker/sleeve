@@ -48,7 +48,7 @@ final class ArtistsLayoutTests: XCTestCase {
             _ artist: StoredAlbum.Artist, _ title: String, _ year: Int?,
             score: Score? = nil, progress: (rated: Int, total: Int) = (0, 3)
         ) -> AlbumStore.Summary {
-            AlbumStore.Summary(id: UUID(), title: title, year: year, credits: [artist],
+            AlbumStore.Summary(id: UUID(), editionID: UUID(), title: title, year: year, credits: [artist],
                                score: score, ratedCount: progress.rated, trackCount: progress.total)
         }
 

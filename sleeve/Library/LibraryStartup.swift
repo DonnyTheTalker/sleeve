@@ -1,5 +1,4 @@
 import Foundation
-import GRDB
 import Observation
 
 @MainActor
@@ -15,6 +14,7 @@ final class LibraryStartup {
 
     private(set) var phase: Phase = .busy
     private(set) var selectedAlbumID: UUID?
+    private(set) var selectedArtistID: UUID?
     private(set) var manualEntry: ManualEntry?
     private let bookmarks: LibraryBookmarks?
     #if DEBUG
@@ -22,8 +22,10 @@ final class LibraryStartup {
     #endif
     private var didStart = false
     private var pendingFinderURLs: [URL] = []
-    private var pendingManualSelection: (library: LibraryPackage.Descriptor, albumID: UUID)?
-    private var writer: Task<DatabaseQueue, Error>?
+    private var pendingManualSelection: ManualSelection?
+    private var unconfirmedAlbumID: UUID?
+    private var session: Task<LibraryPackage.Session, Error>?
+    private(set) var artwork: ArtworkSession?
     private var closing: Task<Void, Error>?
     private var pendingSaves = 0
     private var terminationReply: (@MainActor (Bool) -> Void)?
@@ -31,17 +33,13 @@ final class LibraryStartup {
     private var expectedID: UUID?
     private var previousLibrary: LibraryPackage.Descriptor?
 
-    var hasStorage: Bool {
-        bookmarks != nil
-    }
-
-    var canCancelChoice: Bool {
-        phase == .choosing && previousLibrary != nil
-    }
-
+    var hasStorage: Bool { bookmarks != nil }
+    var canCancelChoice: Bool { phase == .choosing && previousLibrary != nil }
     var isSaving: Bool { pendingSaves > 0 }
-    var isIdle: Bool { !isSaving && saveFailure == nil && terminationReply == nil }
-    var canChangeLibrary: Bool { isIdle && manualEntry == nil }
+    var needsArtistReload: Bool { manualEntry == nil && unconfirmedAlbumID != nil }
+    var isTerminating: Bool { terminationReply != nil }
+    var isIdle: Bool { !isSaving && saveFailure == nil && !isTerminating }
+    var canChangeLibrary: Bool { isIdle && manualEntry == nil && artworkEdit == nil }
 
     init() {
         #if DEBUG
@@ -77,48 +75,57 @@ final class LibraryStartup {
 
     func albumStore(for library: LibraryPackage.Descriptor) async throws -> AlbumStore {
         guard phase == .ready(library), terminationReply == nil, let bookmarks else { throw CancellationError() }
-        let opening = writer ?? Task { try await bookmarks.writer(for: library) }
-        writer = opening
-        let queue: DatabaseQueue
+        let opening = session ?? Task { try await bookmarks.session(for: library) }
+        session = opening
+        let opened: LibraryPackage.Session
         do {
-            queue = try await opening.value
+            opened = try await opening.value
         } catch {
-            if writer == opening { writer = nil }
+            if session == opening { session = nil }
             throw error
         }
-        guard writer == opening, phase == .ready(library), terminationReply == nil else { throw CancellationError() }
-        return AlbumStore(writer: queue)
+        guard session == opening, phase == .ready(library), terminationReply == nil else { throw CancellationError() }
+        if artwork == nil { artwork = ArtworkSession(store: opened.artwork) }
+        return AlbumStore(writer: opened.writer)
     }
 
     /// Changing libraries and quitting can overlap. Close once, even if a window still retains the queue.
     private func closeWriter() async throws {
-        guard let writer else { return }
+        guard let session else { return }
         if let closing { return try await closing.value }
         let task = Task.detached {
-            if let queue = try? await writer.value { try queue.close() }
+            if let opened = try? await session.value { try opened.writer.close() }
         }
         closing = task
         defer { closing = nil }
         try await task.value
-        self.writer = nil
+        artwork?.resetPage()
+        artwork = nil
+        manualEntry = nil
+        unconfirmedAlbumID = nil
+        self.session = nil
     }
 
-    func selectAlbum(_ id: UUID?, in library: LibraryPackage.Descriptor) {
+    func selectAlbum(_ id: UUID?, in library: LibraryPackage.Descriptor, artistID: UUID? = nil) {
         guard phase == .ready(library), canChangeLibrary else { return }
+        if selectedAlbumID != id || selectedArtistID != artistID { artwork?.resetPage() }
         selectedAlbumID = id
+        selectedArtistID = id == nil ? nil : artistID
     }
 
     /// The window can close while the model still owns a live transaction.
     func ratingSaves(for albumID: UUID, in library: LibraryPackage.Descriptor) -> AlbumWorkspaceModel.SaveScope {
-        AlbumWorkspaceModel.SaveScope(begin: { [self] in
-            guard phase == .ready(library), selectedAlbumID == albumID, terminationReply == nil else { return false }
+        let sessionID = artwork?.id
+        return AlbumWorkspaceModel.SaveScope(begin: { [self] in
+            guard phase == .ready(library), selectedAlbumID == albumID, terminationReply == nil,
+                  artwork?.id == sessionID, artworkEdit == nil else { return false }
             pendingSaves += 1
             return true
         }, end: finishSave)
     }
 
     func deferTermination(_ reply: @escaping @MainActor (Bool) -> Void) -> Bool {
-        guard isSaving || writer != nil else { return false }
+        guard isSaving || session != nil else { return false }
         guard terminationReply == nil else { return true }
         terminationReply = reply
         if !isSaving { closeAndReply() }
@@ -127,7 +134,7 @@ final class LibraryStartup {
 
     private func closeAndReply() {
         // Acknowledging a failure before the task runs must not approve a pending Quit.
-        let failed = saveFailure != nil
+        let failed = saveFailure != nil || artwork?.failed == true
         Task {
             if !failed {
                 do {
@@ -261,8 +268,10 @@ extension LibraryStartup {
             if selection == .finder, let target = pendingManualSelection {
                 let samePackage = opened.id == target.library.id && opened.url.path == target.library.url.path
                 selectedAlbumID = samePackage ? target.albumID : nil
+                selectedArtistID = samePackage ? target.artistID : nil
             } else {
                 selectedAlbumID = nil
+                selectedArtistID = nil
             }
             previousLibrary = nil
             expectedID = nil
@@ -304,13 +313,20 @@ extension LibraryStartup {
 }
 
 extension LibraryStartup {
+    private struct ManualSelection {
+        let library: LibraryPackage.Descriptor
+        let albumID: UUID
+        let artistID: UUID?
+    }
+
     struct ManualEntry: Equatable {
         let id = UUID()
         let library: LibraryPackage.Descriptor
     }
 
     func beginManualEntry(in library: LibraryPackage.Descriptor) {
-        guard phase == .ready(library), selectedAlbumID == nil, canChangeLibrary, writer != nil else { return }
+        guard phase == .ready(library), selectedAlbumID == nil, canChangeLibrary,
+              !needsArtistReload, artwork != nil else { return }
         manualEntry = ManualEntry(library: library)
     }
 
@@ -320,25 +336,64 @@ extension LibraryStartup {
         processFinderRequests()
     }
 
+    func didReloadArtists() { unconfirmedAlbumID = nil }
+
     @discardableResult
-    func submitManualAlbum(_ album: StoredAlbum, from entry: ManualEntry) -> Task<Void, Never>? {
+    func submitManualAlbum(
+        _ album: StoredAlbum, cover: ArtworkOriginal? = nil, from entry: ManualEntry
+    ) -> Task<Void, Never>? {
         guard manualEntry == entry, phase == .ready(entry.library), selectedAlbumID == nil,
-              isIdle, let writer else { return nil }
+              isIdle, let session else { return nil }
         // Quit can arrive before the task starts. Register now and keep the Artists writer.
         pendingSaves += 1
         return Task {
+            let uncertain = "Could not confirm the save. Check the library before adding this album again."
             do {
-                let queue = try await writer.value
-                try await AlbumStore(writer: queue).insert(album)
+                let opened = try await session.value
+                // Manual drafts generate new IDs on every submit. Never retry an uncertain insertion blindly.
+                guard await canRetryInsertion() else { return finishSave(uncertain) }
+                unconfirmedAlbumID = album.id
+                try await opened.artwork.insert(album, cover: cover)
+                unconfirmedAlbumID = nil
+                artwork?.resetPage()
                 selectedAlbumID = album.id
+                selectedArtistID = album.credits.count == 1 ? album.credits.first?.id : nil
                 if !pendingFinderURLs.isEmpty {
-                    pendingManualSelection = (entry.library, album.id)
+                    pendingManualSelection = .init(library: entry.library, albumID: album.id,
+                                                   artistID: selectedArtistID)
                 }
                 manualEntry = nil
                 finishSave(nil)
             } catch {
-                finishSave("Could not add the album to the library.")
+                let retryable = await canRetryInsertion()
+                if retryable { unconfirmedAlbumID = nil }
+                finishSave(retryable ? "Could not add the album to the library." : uncertain)
             }
+        }
+    }
+
+    private func canRetryInsertion() async -> Bool {
+        guard let unconfirmedAlbumID else { return true }
+        do {
+            guard let opened = try await session?.value else { return false }
+            return try await AlbumStore(writer: opened.writer).album(id: unconfirmedAlbumID) == nil
+        } catch { return false }
+    }
+
+    func endArtworkEdit(_ edit: ArtworkEdit) {
+        guard artworkEdit?.id == edit.id, !isSaving else { return }
+        artwork?.dismiss()
+        processFinderRequests()
+    }
+
+    func submitArtwork(_ change: ArtworkChange, from edit: ArtworkEdit) -> Task<Bool, Never>? {
+        guard case .ready = phase, isIdle, let artwork, artwork.admit(edit) else { return nil }
+        pendingSaves += 1
+        return Task {
+            let committed = await artwork.save(change, from: edit)
+            // The editor reports failure inline. It must not also trigger the rating alert.
+            finishSave(nil)
+            return committed
         }
     }
 }

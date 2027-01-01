@@ -68,7 +68,7 @@ struct LibraryArtistTests {
     }
 
     private func album(_ title: String, year: Int? = nil, credits: [StoredAlbum.Artist]) -> AlbumStore.Summary {
-        AlbumStore.Summary(id: UUID(), title: title, year: year, credits: credits,
+        AlbumStore.Summary(id: UUID(), editionID: UUID(), title: title, year: year, credits: credits,
                            score: nil, ratedCount: 1, trackCount: 3)
     }
 }

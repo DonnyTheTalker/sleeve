@@ -10,18 +10,7 @@ struct ArtistTile: View {
     var body: some View {
         let outline = RoundedRectangle(cornerRadius: 5)
         VStack(spacing: 0) {
-            portrait
-            Text(artist.name)
-                .font(.system(size: 22, weight: .semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .padding(.horizontal, 15)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 42)
-                .background(Color(white: 0.11))
-                .overlay(alignment: .bottom) { Divider() }
-                .accessibilityAddTraits(.isHeader)
-                .help(artist.name)
+            header
             Group {
                 if artist.albums.count > visibleRows {
                     ScrollView {
@@ -41,22 +30,30 @@ struct ArtistTile: View {
         .accessibilityIdentifier("library.artist.\(artist.id.uuidString)")
     }
 
-    private var portrait: some View {
-        let words = artist.name.split(maxSplits: 2, whereSeparator: \.isWhitespace)
-        let initials = String(words.prefix(2).compactMap(\.first)).uppercased()
-        return Color(white: 0.035)
-            .aspectRatio(2, contentMode: .fit)
-            .overlay {
-                Text(initials)
-                    .font(.system(size: 150, weight: .black).width(.expanded))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.2)
-                    .foregroundStyle(Color(white: 0.84))
-                    .grayscale(1)
-                    .padding(12)
+    private var header: some View {
+        ArtworkDisplay(owner: .portrait(artist: artist.id), name: artist.name, longestEdge: 840) { artwork in
+            VStack(spacing: 0) {
+                if let artwork {
+                    artwork.portrait(ratio: 2)
+                } else {
+                    ArtistPortrait(name: artist.name, image: nil, ratio: 2)
+                }
+                HStack(spacing: 6) {
+                    Text(artist.name)
+                        .font(.system(size: 22, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
+                        .help(artist.name)
+                    artwork?.menu
+                }
+                .padding(.horizontal, 15)
+                .frame(height: 42)
+                .background(Color(white: 0.11))
+                .overlay(alignment: .bottom) { Divider() }
             }
-            .clipped()
-            .accessibilityHidden(true)
+        }
     }
 
     private var rows: some View {
@@ -84,12 +81,7 @@ private struct ArtistAlbumRow: View {
         let value = album.score?.rawValue ?? "\(album.ratedCount)/\(album.trackCount)"
         Button { openAlbum(album.id) } label: {
             HStack(spacing: 12) {
-                Image(systemName: "opticaldisc")
-                    .font(.system(size: 17))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
-                    .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 2))
-                    .accessibilityHidden(true)
+                thumbnail
                 Text(album.title)
                     .font(.system(size: 15))
                     .lineLimit(1)
@@ -128,6 +120,23 @@ private struct ArtistAlbumRow: View {
         .accessibilityLabel(label)
         .accessibilityValue(value)
         .help(album.score == nil ? "\(album.title): \(value) tracks rated" : "\(album.title): \(value)")
+    }
+
+    private var thumbnail: some View {
+        ArtworkDisplay(
+            owner: .cover(edition: album.editionID, album: album.id), name: album.title, longestEdge: 64
+        ) { artwork in
+            if let image = artwork?.image {
+                AlbumCover(image: image)
+            } else {
+                Image(systemName: "opticaldisc")
+                    .font(.system(size: 17))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 32, height: 32)
+        .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 2))
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder private var rating: some View {

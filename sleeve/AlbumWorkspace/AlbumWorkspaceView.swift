@@ -5,6 +5,7 @@ struct AlbumWorkspaceView: View {
     let model: AlbumWorkspaceModel
     let cover: (Int) -> Image?
     let portrait: Image?
+    var artistID: UUID?
 
     var body: some View {
         GeometryReader { proxy in
@@ -81,9 +82,15 @@ struct AlbumWorkspaceView: View {
                     .background(.white.opacity(0.03))
                     .overlay(alignment: .trailing) { Divider() }
             }
-            AlbumScoreView(model: model, image: cover(model.selectedIndex), narrow: narrow, compact: compact)
-                .frame(width: narrow ? nil : albumWidth)
-                .padding(narrow ? [] : [.leading, .vertical], gap)
+            ArtworkDisplay(
+                owner: .cover(edition: model.album.edition.id, album: model.album.id),
+                name: model.album.title, longestEdge: narrow ? 512 : 2048
+            ) { artwork in
+                AlbumScoreView(model: model, image: cover(model.selectedIndex), narrow: narrow,
+                               compact: compact, saved: artwork)
+            }
+            .frame(width: narrow ? nil : albumWidth)
+            .padding(narrow ? [] : [.leading, .vertical], gap)
             AlbumTracksView(model: model, compact: compact)
                 .id(model.album.id)
                 .padding(.horizontal, narrow ? 16 : gap)
@@ -93,8 +100,7 @@ struct AlbumWorkspaceView: View {
 
     private func artistHeader(narrow: Bool) -> some View {
         HStack(spacing: 10) {
-            artistPortrait.frame(width: narrow ? 72 : 90)
-            artistName(narrow: true).layoutPriority(1)
+            artistDetails(width: narrow ? 72 : 90).layoutPriority(1)
             if narrow || model.albums.count == 1 {
                 Spacer(minLength: 0)
             }
@@ -131,8 +137,7 @@ struct AlbumWorkspaceView: View {
     private var sidebar: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 15) {
-                artistPortrait.padding(.horizontal, 8)
-                artistName(narrow: false).padding(.horizontal, 11)
+                artistDetails(width: nil)
                 if model.albums.count > 1 {
                     VStack(spacing: 0) {
                         ForEach(model.albums.indices, id: \.self) { index in
@@ -148,28 +153,50 @@ struct AlbumWorkspaceView: View {
         }
     }
 
-    @ViewBuilder private var artistPortrait: some View {
-        if let portrait {
-            Color.clear
-                .aspectRatio(1.65, contentMode: .fit)
-                .overlay { portrait.resizable().scaledToFill().saturation(0) }
-                .clipShape(RoundedRectangle(cornerRadius: 5))
-                .accessibilityHidden(true)
+    private func artistDetails(width: CGFloat?) -> some View {
+        let album = model.album
+        let artist = album.credits.first { $0.id == artistID }
+        let owner = artist.map { ArtworkStore.Owner.portrait(artist: $0.id, album: album.id) }
+        let layout = width == nil
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 15))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return ArtworkDisplay(owner: owner, name: artist?.name ?? "", longestEdge: 640) { artwork in
+            layout {
+                if let artwork {
+                    artwork.portrait(ratio: 1.65)
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                        .frame(width: width)
+                        .padding(.horizontal, width == nil ? 8 : 0)
+                } else if let portrait {
+                    ArtistPortrait(name: "", image: portrait, ratio: 1.65)
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                        .frame(width: width)
+                        .padding(.horizontal, width == nil ? 8 : 0)
+                }
+                artistName(narrow: width != nil, artwork: artwork)
+                    .padding(.horizontal, width == nil ? 11 : 0)
+            }
         }
     }
 
-    private func artistName(narrow: Bool) -> some View {
+    private func artistName(narrow: Bool, artwork: DisplayedArtwork?) -> some View {
         let name = model.album.credits.map(\.name).joined(separator: ", ")
         let rated = model.ratedSongCount
         let count = model.albums.count
         let songs = rated == 1 ? "1 song" : "\(rated) songs"
         let summary = count == 1 ? "\(songs) rated on this album" : "\(count) albums \u{00B7} \(songs) rated"
         return VStack(alignment: .leading, spacing: 4) {
-            Text(name)
-                .font(.system(size: narrow ? 19 : 23, weight: .bold))
-                .lineLimit(narrow ? 1 : 2)
-                .accessibilityAddTraits(.isHeader)
-                .help(name)
+            HStack(spacing: 6) {
+                Text(name)
+                    .font(.system(size: narrow ? 19 : 23, weight: .bold))
+                    .lineLimit(narrow ? 1 : 2)
+                    .accessibilityAddTraits(.isHeader)
+                    .help(name)
+                if let artwork {
+                    Spacer(minLength: 0)
+                    artwork.menu(forJointAlbum: model.album.credits.count > 1)
+                }
+            }
             Text(summary)
                 .font(.system(size: narrow ? 12 : 14))
                 .foregroundStyle(.white.opacity(0.74))
@@ -183,9 +210,13 @@ struct AlbumWorkspaceView: View {
         let selected = model.selectedIndex == index
         return Button { select(index) } label: {
             HStack(spacing: 0) {
-                AlbumCover(image: cover(index))
-                    .frame(width: 43, height: 43)
-                    .padding(.trailing, 12)
+                ArtworkDisplay(
+                    owner: .cover(edition: album.edition.id, album: album.id), name: album.title, longestEdge: 86
+                ) { artwork in
+                    AlbumCover(image: artwork?.image ?? cover(index))
+                }
+                .frame(width: 43, height: 43)
+                .padding(.trailing, 12)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(album.title)
                         .font(.system(size: 15, weight: .medium))
