@@ -1,6 +1,19 @@
 import Foundation
 import Observation
 
+struct TrackDropSource: Equatable {
+    let albumID: UUID
+    let sessionID: UUID
+    let track: StoredAlbum.Track
+    let grade: Grade?
+}
+
+enum TrackDropTarget: Equatable {
+    case tier(Grade?)
+    case before(Grade, AlbumRating.Position)
+    case after(Grade, AlbumRating.Position)
+}
+
 struct AlbumTrackSection {
     let grade: Grade?
     let tracks: [StoredAlbum.Track]
@@ -16,6 +29,7 @@ final class AlbumWorkspaceModel {
     private enum SaveTarget: Hashable {
         case album(sessionID: UUID)
         case track(sessionID: UUID, recordingID: UUID)
+        case order(sessionID: UUID, grade: Grade)
     }
 
     private let ratings: RatingStore
@@ -37,10 +51,11 @@ final class AlbumWorkspaceModel {
 
     var errorMessage: String? {
         if loadFailed { return "Could not load ratings." }
-        if failedSaves.count > 1 { return "Could not save some grades." }
+        if failedSaves.count > 1 { return "Could not save some changes." }
         switch failedSaves.first {
         case .album: return "Could not save the album grade."
         case .track: return "Could not save the track grade."
+        case .order: return "Could not save the track order."
         case nil: return nil
         }
     }
@@ -61,7 +76,10 @@ final class AlbumWorkspaceModel {
     }
 
     func load() async {
-        await enqueue { await self.refresh(self.albums.indices) }
+        await enqueue { [self] in
+            await refresh(albums.indices)
+            if !loadFailed { failedSaves.removeAll() }
+        }
     }
 
     func select(_ index: Int) async {
@@ -91,23 +109,91 @@ final class AlbumWorkspaceModel {
 
     func setTrackGrade(_ grade: Grade?, for track: StoredAlbum.Track, albumID: UUID) async {
         let index = selectedIndex
-        guard album.id == albumID, album.edition.tracks.contains(track),
-              let sessionID = rating(at: index)?.sessionID else { return }
-        let recordingID = track.recording.id
+        guard album.id == albumID, let source = dropSource(for: track) else { return }
         await enqueue { [self] in
-            guard rating(at: index)?.sessionID == sessionID else { return }
-            let target = SaveTarget.track(sessionID: sessionID, recordingID: recordingID)
-            do {
-                try await ratings.setRecordingGrade(grade, recordingID: recordingID, albumID: albumID, at: .now)
-            } catch {
-                failedSaves.insert(target)
-                return
-            }
-            let linked = albums.indices.filter { index in
-                albums[index].edition.tracks.contains { $0.recording.id == recordingID }
-            }
-            await refresh(linked, afterSaving: target)
+            guard rating(at: index)?.sessionID == source.sessionID else { return }
+            await saveGrade(grade, for: source)
         }
+    }
+
+    func dropSource(for track: StoredAlbum.Track) -> TrackDropSource? {
+        guard let snapshot = snapshots[selectedIndex],
+              let section = snapshot.tracks.first(where: { $0.value.contains(track) }) else { return nil }
+        return TrackDropSource(albumID: album.id, sessionID: snapshot.rating.sessionID,
+                               track: track, grade: section.key)
+    }
+
+    func drop(_ source: TrackDropSource, on target: TrackDropTarget) async {
+        guard resolve(source, on: target) != nil else { return }
+        await enqueue { [self] in
+            // A preceding save may have moved either row or shifted the insertion gap.
+            guard let edit = resolve(source, on: target), let expected = rating(at: selectedIndex) else { return }
+            switch edit {
+            case let .grade(grade, insertionIndex):
+                await saveGrade(grade, for: source, insertionIndex: insertionIndex, expected: expected)
+            case let .order(grade, positions):
+                let index = selectedIndex
+                let save = SaveTarget.order(sessionID: source.sessionID, grade: grade)
+                do {
+                    try await ratings.setOrder(positions, for: grade, albumID: source.albumID, expected: expected)
+                } catch is RatingStore.StaleRating {
+                    await refresh(albums.indices)
+                    return
+                } catch {
+                    failedSaves.insert(save)
+                    return
+                }
+                await refresh([index], afterSaving: save)
+            }
+        }
+    }
+
+    private enum TrackEdit {
+        case grade(Grade?, insertionIndex: Int?)
+        case order(Grade, [AlbumRating.Position])
+    }
+
+    private func resolve(_ source: TrackDropSource, on target: TrackDropTarget) -> TrackEdit? {
+        guard dropSource(for: source.track) == source else { return nil }
+        switch target {
+        case let .tier(grade):
+            return grade == source.grade ? nil : .grade(grade, insertionIndex: nil)
+        case let .before(grade, anchor), let .after(grade, anchor):
+            guard var positions = snapshots[selectedIndex]?.tracks[grade]?.map(\.slot),
+                  let row = positions.firstIndex(of: anchor) else { return nil }
+            let gap = target == .before(grade, anchor) ? row : row + 1
+            guard grade == source.grade else { return .grade(grade, insertionIndex: gap) }
+            guard let from = positions.firstIndex(of: source.track.slot) else { return nil }
+            let destination = from < gap ? gap - 1 : gap
+            guard from != destination else { return nil }
+            positions.remove(at: from)
+            positions.insert(source.track.slot, at: destination)
+            return .order(grade, positions)
+        }
+    }
+
+    private func saveGrade(
+        _ grade: Grade?,
+        for source: TrackDropSource,
+        insertionIndex: Int? = nil,
+        expected: AlbumRating? = nil
+    ) async {
+        let recordingID = source.track.recording.id
+        let target = SaveTarget.track(sessionID: source.sessionID, recordingID: recordingID)
+        do {
+            try await ratings.setRecordingGrade(grade, recordingID: recordingID, albumID: source.albumID,
+                                                insertionIndex: insertionIndex, expected: expected, at: .now)
+        } catch is RatingStore.StaleRating {
+            await refresh(albums.indices)
+            return
+        } catch {
+            failedSaves.insert(target)
+            return
+        }
+        let linked = albums.indices.filter { index in
+            albums[index].edition.tracks.contains { $0.recording.id == recordingID }
+        }
+        await refresh(linked, afterSaving: target)
     }
 
     /// Main-actor calls can interleave while the store is reading or writing.
@@ -132,11 +218,7 @@ final class AlbumWorkspaceModel {
             }
             snapshots = loaded
             loadFailed = false
-            if let target {
-                failedSaves.remove(target)
-            } else {
-                failedSaves.removeAll()
-            }
+            if let target { failedSaves.remove(target) }
         } catch {
             snapshots = [:]
             loadFailed = true
@@ -155,8 +237,7 @@ final class AlbumWorkspaceModel {
             guard let rating else { throw Failure.inconsistentRating }
             var positions: [AlbumRating.Position: StoredAlbum.Track] = [:]
             for track in album.edition.tracks {
-                let position = AlbumRating.Position(disc: track.disc, position: track.position)
-                guard positions.updateValue(track, forKey: position) == nil else { throw Failure.inconsistentRating }
+                guard positions.updateValue(track, forKey: track.slot) == nil else { throw Failure.inconsistentRating }
             }
             var grouped: [Grade?: [StoredAlbum.Track]] = [:]
             for slot in rating.tracks {
@@ -171,4 +252,8 @@ final class AlbumWorkspaceModel {
             tracks = grouped
         }
     }
+}
+
+extension StoredAlbum.Track {
+    var slot: AlbumRating.Position { .init(disc: disc, position: position) }
 }

@@ -172,7 +172,7 @@
             XCTAssertTrue(grade("B").isSelected)
         }
 
-        private func choice(_ name: String) -> XCUIElement {
+        func choice(_ name: String) -> XCUIElement {
             app.buttons["track.grade.\(name)"]
         }
 
@@ -204,7 +204,7 @@
             }
         }
 
-        private func choose(_ name: String) {
+        func choose(_ name: String) {
             let button = choice(name)
             XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 3))
             button.click()
@@ -225,19 +225,19 @@
             XCTAssertTrue(!button.exists || button.waitForNonExistence(timeout: 3))
         }
 
-        private func checkCounts(_ progress: String, songs: Int) {
+        func checkCounts(_ progress: String, songs: Int) {
             for text in ["\(progress) rated", "2 albums \u{00B7} \(songs) songs rated"] {
                 let label = window.staticTexts[text]
                 XCTAssertTrue(label.exists || label.waitForExistence(timeout: 3), text)
             }
         }
 
-        private func checkValue(_ row: XCUIElement, _ expected: String) {
+        func checkValue(_ row: XCUIElement, _ expected: String) {
             let value = NSPredicate(format: "value == %@", expected)
             wait(for: [XCTNSPredicateExpectation(predicate: value, object: row)], timeout: 3)
         }
 
-        private func checkOrder(_ rows: XCUIElement...) {
+        func checkOrder(_ rows: XCUIElement...) {
             let centers = rows.map(\.frame.midY)
             for (upper, lower) in zip(centers, centers.dropFirst()) {
                 XCTAssertLessThan(upper, lower, "Row centers: \(centers)")

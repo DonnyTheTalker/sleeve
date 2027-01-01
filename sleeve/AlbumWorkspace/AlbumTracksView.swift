@@ -5,24 +5,20 @@ struct AlbumTracksView: View {
     let model: AlbumWorkspaceModel
     let compact: Bool
 
-    private enum RowID: Hashable {
-        case header(Grade?)
-        case track(AlbumRating.Position)
-    }
-
     private enum Row: Identifiable {
         case header(Grade?)
-        case track(StoredAlbum.Track, Grade?)
+        case track(AlbumTrackSection, Int)
 
-        var id: RowID {
+        var id: TrackRowID {
             switch self {
             case let .header(grade): .header(grade)
-            case let .track(track, _): .track(track.slot)
+            case let .track(section, index): .track(section.tracks[index].slot)
             }
         }
     }
 
-    @State private var position = ScrollPosition(idType: RowID.self)
+    @State private var position = ScrollPosition(idType: TrackRowID.self)
+    @State private var drag = TrackDrag()
 
     var body: some View {
         let albumID = model.album.id
@@ -30,7 +26,7 @@ struct AlbumTracksView: View {
         let grades = sections.map(\.grade)
         // Keep the same button and keyboard focus when a track moves between tiers.
         let rows = sections.flatMap { section in
-            [Row.header(section.grade)] + section.tracks.map { .track($0, section.grade) }
+            [Row.header(section.grade)] + section.tracks.indices.map { .track(section, $0) }
         }
         VStack(spacing: 0) {
             heading
@@ -40,18 +36,28 @@ struct AlbumTracksView: View {
                         switch row {
                         case let .header(grade):
                             header(grade)
-                        case let .track(track, grade):
-                            AlbumTrackRow(track: track, grade: grade, grades: grades) { selection in
+                                .trackDropRegion(row.id, grade: grade, in: drag)
+                        case let .track(section, index):
+                            let track = section.tracks[index]
+                            AlbumTrackRow(
+                                section: section, index: index, grades: grades, drag: drag,
+                                model: model, position: $position
+                            ) { selection in
                                 Task { await model.setTrackGrade(selection, for: track, albumID: albumID) }
                             }
+                            .trackDropRegion(row.id, grade: section.grade, in: drag)
+                            .modifier(TrackDragGesture(track: track, model: model, drag: drag))
                         }
                     }
                 }
+                .coordinateSpace(name: drag.content)
                 .scrollTargetLayout()
                 .padding(.bottom, 14)
             }
+            .coordinateSpace(name: drag.space)
             .scrollPosition($position, anchor: .top)
             .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
+                drag.scroll = new
                 // Only re-anchor on reflow. An offset-only change can be the user scrolling away.
                 guard old.containerSize != new.containerSize || old.contentSize != new.contentSize,
                       old.containerSize.height > 0, old.contentSize.height > old.containerSize.height,
@@ -59,6 +65,17 @@ struct AlbumTracksView: View {
                 position.scrollTo(y: max(0, new.contentSize.height - new.containerSize.height))
             }
             .accessibilityIdentifier("album.tracks")
+            .overlay {
+                TrackDropOverlay(drag: drag, grades: grades, position: $position)
+                    .allowsHitTesting(false)
+            }
+            .onChange(of: model.isBusy) {
+                if model.isBusy { drag.cancel() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+                drag.cancel()
+            }
+            .onDisappear { drag.reset() }
         }
     }
 
@@ -87,34 +104,39 @@ struct AlbumTracksView: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-            .background(bandColor(grade))
+            .background(TrackBand.color(grade))
             .accessibilityAddTraits(.isHeader)
             .accessibilityLabel(grade?.rawValue ?? "Unrated tracks")
             .accessibilityHint("Track grade", isEnabled: grade != nil)
     }
-
-    private func bandColor(_ grade: Grade?) -> Color {
-        switch grade {
-        case .tierS: Color(red: 0.82, green: 0.23, blue: 0.14)
-        case .tierA: Color(red: 0.74, green: 0.35, blue: 0.03)
-        case .tierB: Color(red: 0.13, green: 0.52, blue: 0.30)
-        case .tierC: Color(red: 0.13, green: 0.45, blue: 0.75)
-        case .tierD: Color(red: 0.34, green: 0.36, blue: 0.56)
-        case nil: Color(red: 0.42, green: 0.42, blue: 0.44)
-        }
-    }
 }
 
 private struct AlbumTrackRow: View {
-    let track: StoredAlbum.Track
-    let grade: Grade?
+    let section: AlbumTrackSection
+    let index: Int
     let grades: [Grade?]
+    let drag: TrackDrag
+    let model: AlbumWorkspaceModel
+    @Binding var position: ScrollPosition
     let choose: (Grade?) -> Void
 
     @Environment(\.pixelLength) private var pixelLength
     @State private var showsPicker = false
     @State private var restoreFocus = false
     @FocusState private var isFocused: Bool
+
+    private var track: StoredAlbum.Track { section.tracks[index] }
+    private var grade: Grade? { section.grade }
+
+    private var moveUp: TrackDropTarget? {
+        guard let grade, index > 0 else { return nil }
+        return .before(grade, section.tracks[index - 1].slot)
+    }
+
+    private var moveDown: TrackDropTarget? {
+        guard let grade, index + 1 < section.tracks.count else { return nil }
+        return .after(grade, section.tracks[index + 1].slot)
+    }
 
     var body: some View {
         Button(action: openPicker) {
@@ -136,6 +158,7 @@ private struct AlbumTrackRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .opacity(drag.source?.track == track ? 0.45 : 1)
         .focusable(interactions: .edit)
         .focused($isFocused)
         .focusEffectDisabled()
@@ -150,10 +173,20 @@ private struct AlbumTrackRow: View {
             openPicker()
             return .handled
         }
+        .onKeyPress(keys: [.upArrow, .downArrow], phases: .down) { press in
+            let modifiers = press.modifiers.intersection([.option, .command, .control, .shift])
+            guard modifiers == .option, isFocused, !showsPicker else { return .ignored }
+            if let target = press.key == .upArrow ? moveUp : moveDown { move(target) }
+            return .handled
+        }
         .accessibilityIdentifier("album.track.\(track.disc).\(track.position)")
         .accessibilityLabel(track.recording.title)
         .accessibilityValue("Disc \(track.disc), track \(track.position), \(grade?.rawValue ?? "Unrated")")
         .accessibilityHint("Choose a track grade")
+        .accessibilityActions {
+            if let moveUp { Button("Move up") { move(moveUp) } }
+            if let moveDown { Button("Move down") { move(moveDown) } }
+        }
         .popover(isPresented: $showsPicker) {
             TrackGradePicker(grades: grades, currentGrade: grade) { selection, viaKeyboard in
                 restoreFocus = viaKeyboard
@@ -170,15 +203,21 @@ private struct AlbumTrackRow: View {
         }
     }
 
+    private func move(_ target: TrackDropTarget) {
+        guard !showsPicker, !drag.isTracking, !model.isBusy, let grade,
+              let source = model.dropSource(for: track), source.grade == grade else { return }
+        isFocused = true
+        Task {
+            await model.drop(source, on: target)
+            guard isFocused, model.album.id == source.albumID else { return }
+            position.scrollTo(id: TrackRowID.track(source.track.slot))
+        }
+    }
+
     private func openPicker() {
+        guard !drag.isTracking else { return }
         restoreFocus = false
         isFocused = true
         showsPicker = true
-    }
-}
-
-private extension StoredAlbum.Track {
-    var slot: AlbumRating.Position {
-        .init(disc: disc, position: position)
     }
 }
