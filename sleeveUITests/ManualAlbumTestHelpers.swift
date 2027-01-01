@@ -21,27 +21,48 @@
             return button
         }
 
-        private func alertButton(_ name: String) -> XCUIElement? {
+        private func alertButtons(_ name: String) -> XCUIElementQuery {
             // Native alerts reuse action identifiers. Exclude the form's Cancel behind the alert.
             let action = NSPredicate(
                 format: "identifier != 'manual.cancel' AND (title == %@ OR label == %@)", name, name
             )
-            let matches = app.buttons.matching(action)
-            let ready = NSPredicate(format: "count == 1 AND element.enabled == YES AND element.hittable == YES")
+            return app.buttons.matching(action)
+        }
+
+        private func alertButton(_ name: String) -> XCUIElement? {
+            let matches = alertButtons(name)
+            let ready = NSPredicate(
+                format: "SUBQUERY(allElementsBoundByIndex, $b, $b.enabled == YES AND $b.hittable == YES).@count > 0"
+            )
             let expectation = XCTNSPredicateExpectation(predicate: ready, object: matches)
-            guard XCTWaiter.wait(for: [expectation], timeout: 5) == .completed else {
-                switch matches.count {
-                case 0:
-                    XCTFail("Missing alert button: \(name)")
-                case 1:
-                    let button = matches.element
-                    XCTFail("Alert button \(name): enabled=\(button.isEnabled), hittable=\(button.isHittable)")
-                case let count:
-                    XCTFail("Ambiguous alert button: \(name) (\(count) matches)")
-                }
+            let result = XCTWaiter.wait(for: [expectation], timeout: 5)
+            let buttons = matches.allElementsBoundByIndex
+            let enabled = buttons.filter { $0.exists && $0.isEnabled }
+            let hits = enabled.filter(\.isHittable)
+            guard result == .completed, let button = uniqueTarget(hits) else {
+                let reason = result == .completed ? "no unique hit target" : "not ready"
+                XCTFail("\(name): \(reason); found=\(buttons.count), enabled=\(enabled.count), hittable=\(hits.count)")
                 return nil
             }
-            return matches.element
+            return button
+        }
+
+        /// Accept multiple accessibility paths only if they describe one physical button.
+        private func uniqueTarget(_ buttons: [XCUIElement]) -> XCUIElement? {
+            guard let first = buttons.first else { return nil }
+            let frame = first.frame
+            guard !frame.isEmpty, !frame.isInfinite else { return nil }
+            for button in buttons.dropFirst() {
+                guard button.frame == frame, button.identifier == first.identifier,
+                      button.title == first.title, button.label == first.label else { return nil }
+            }
+            return first
+        }
+
+        private func checkAlertDismissed(_ name: String) {
+            let empty = NSPredicate(format: "count == 0")
+            let gone = XCTNSPredicateExpectation(predicate: empty, object: alertButtons(name))
+            XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed, name)
         }
 
         func enter(_ id: String, _ text: String, after buttons: String..., focused: Bool = false) {
@@ -75,10 +96,10 @@
             XCTAssertEqual(draftTitles, [title, "low"])
 
             app.typeKey(.escape, modifierFlags: [])
-            guard let keep = alertButton("Keep Editing") else { return }
+            guard alertButton("Keep Editing") != nil else { return }
             capture("Manual discard warning")
             app.typeKey(.return, modifierFlags: [])
-            XCTAssertTrue(keep.waitForNonExistence(timeout: 5))
+            checkAlertDismissed("Keep Editing")
             XCTAssertEqual(draftTitles, [title, "low"])
             XCTAssertTrue(app.buttons["manual.save"].isEnabled)
             manualButton("manual.cancel").click()
@@ -166,11 +187,11 @@
             enter("track.1.1.title", "new")
             capture("Manual duplicate before submission")
             manualButton("manual.save").click()
-            guard let addAnyway = alertButton("Add Anyway") else { return }
+            guard alertButton("Add Anyway") != nil else { return }
             capture("Manual duplicate warning")
             guard let cancel = alertButton("Cancel") else { return }
             cancel.click()
-            XCTAssertTrue(addAnyway.waitForNonExistence(timeout: 5))
+            checkAlertDismissed("Add Anyway")
             XCTAssertEqual(draftTitles, ["echo", "new"])
             XCTAssertEqual(app.textFields["manual.year"].value as? String, "2008")
             manualButton("manual.save").click()
