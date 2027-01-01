@@ -77,7 +77,7 @@ final class AlbumWorkspaceModel {
 
     func load() async {
         await enqueue { [self] in
-            await refresh(albums.indices)
+            await refresh()
             if !loadFailed { failedSaves.removeAll() }
         }
     }
@@ -103,7 +103,7 @@ final class AlbumWorkspaceModel {
                 failedSaves.insert(target)
                 return
             }
-            await refresh([index], afterSaving: target)
+            await refresh(afterSaving: target)
         }
     }
 
@@ -132,18 +132,17 @@ final class AlbumWorkspaceModel {
             case let .grade(grade, insertionIndex):
                 await saveGrade(grade, for: source, insertionIndex: insertionIndex, expected: expected)
             case let .order(grade, positions):
-                let index = selectedIndex
                 let save = SaveTarget.order(sessionID: source.sessionID, grade: grade)
                 do {
                     try await ratings.setOrder(positions, for: grade, albumID: source.albumID, expected: expected)
                 } catch is RatingStore.StaleRating {
-                    await refresh(albums.indices)
+                    await refresh()
                     return
                 } catch {
                     failedSaves.insert(save)
                     return
                 }
-                await refresh([index], afterSaving: save)
+                await refresh(afterSaving: save)
             }
         }
     }
@@ -184,16 +183,13 @@ final class AlbumWorkspaceModel {
             try await ratings.setRecordingGrade(grade, recordingID: recordingID, albumID: source.albumID,
                                                 insertionIndex: insertionIndex, expected: expected, at: .now)
         } catch is RatingStore.StaleRating {
-            await refresh(albums.indices)
+            await refresh()
             return
         } catch {
             failedSaves.insert(target)
             return
         }
-        let linked = albums.indices.filter { index in
-            albums[index].edition.tracks.contains { $0.recording.id == recordingID }
-        }
-        await refresh(linked, afterSaving: target)
+        await refresh(afterSaving: target)
     }
 
     /// Main-actor calls can interleave while the store is reading or writing.
@@ -208,13 +204,12 @@ final class AlbumWorkspaceModel {
         if pending == task { pending = nil }
     }
 
-    private func refresh(_ indices: some Sequence<Int>, afterSaving target: SaveTarget? = nil) async {
+    private func refresh(afterSaving target: SaveTarget? = nil) async {
         do {
-            var loaded = snapshots
-            for index in indices {
-                let album = albums[index]
-                let rating = try await ratings.rating(for: album.id)
-                loaded[index] = try Snapshot(album: album, rating: rating)
+            let current = try await ratings.snapshot(for: albums.map(\.id))
+            var loaded: [Int: Snapshot] = [:]
+            for (index, album) in albums.enumerated() {
+                loaded[index] = try Snapshot(album: album, rating: current[album.id])
             }
             snapshots = loaded
             loadFailed = false

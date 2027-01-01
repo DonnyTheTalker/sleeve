@@ -14,15 +14,23 @@ struct RatingStore: Sendable {
     let writer: any DatabaseWriter
 
     func rating(for albumID: UUID) async throws -> AlbumRating? {
+        try await snapshot(for: [albumID])[albumID]
+    }
+
+    func snapshot(for albumIDs: [UUID]) async throws -> [UUID: AlbumRating] {
         try await writer.read { database in
-            guard let session = try Self.session(for: albumID, in: database) else { return nil }
-            let start: TimeInterval? = try session.decode(forColumn: "started_at")
-            return try AlbumRating(
-                sessionID: session.decode(forColumn: "id"),
-                startedAt: start.map(Date.init(timeIntervalSince1970:)),
-                grade: session.decode(forColumn: "grade"),
-                tracks: Self.slots(for: albumID, in: database).map(\.track)
-            )
+            var ratings: [UUID: AlbumRating] = [:]
+            for albumID in albumIDs {
+                guard let session = try Self.session(for: albumID, in: database) else { continue }
+                let start: TimeInterval? = try session.decode(forColumn: "started_at")
+                ratings[albumID] = try AlbumRating(
+                    sessionID: session.decode(forColumn: "id"),
+                    startedAt: start.map(Date.init(timeIntervalSince1970:)),
+                    grade: session.decode(forColumn: "grade"),
+                    tracks: Self.slots(for: albumID, in: database).map(\.track)
+                )
+            }
+            return ratings
         }
     }
 
