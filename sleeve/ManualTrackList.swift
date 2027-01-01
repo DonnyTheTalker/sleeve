@@ -6,6 +6,7 @@ struct ManualTrackList: View {
     @FocusState.Binding var focus: ManualFocus?
     let stacked: Bool
     let compact: Bool
+    let paste: (ManualAlbumDraft.Disc, Int) -> Void
 
     static func countLabel(_ count: Int) -> String {
         count == 1 ? "1 track" : "\(count) tracks"
@@ -31,10 +32,10 @@ struct ManualTrackList: View {
                     ManualDisc(
                         disc: $disc, confirmingRemoval: removalBinding(for: disc.id),
                         focus: $focus, number: index + 1, stacked: stacked,
-                        compact: compact, canRemove: discs.count > 1
-                    ) {
-                        discs.remove(at: index)
-                    }
+                        compact: compact, canRemove: discs.count > 1,
+                        paste: { paste(disc, index + 1) },
+                        remove: { discs.remove(at: index) }
+                    )
                 }
             }
         }
@@ -73,6 +74,7 @@ private struct ManualDisc: View {
     let stacked: Bool
     let compact: Bool
     let canRemove: Bool
+    let paste: () -> Void
     let remove: () -> Void
 
     private var gap: CGFloat { compact ? 6 : 12 }
@@ -100,18 +102,34 @@ private struct ManualDisc: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "opticaldisc")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+        HStack(spacing: compact ? 6 : 10) {
+            if !compact {
+                Image(systemName: "opticaldisc")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
             Text("Disc \(number)")
                 .fontWeight(.semibold)
                 .accessibilityAddTraits(.isHeader)
+                .focusable(interactions: .edit)
+                .focused($focus, equals: .disc(disc.id))
+                .onTapGesture { focus = .disc(disc.id) }
+                .accessibilityIdentifier("manual.disc.\(number)")
+                .id(ManualFocus.disc(disc.id))
             Text(ManualTrackList.countLabel(disc.trackCount))
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
-            if stacked { addTrack }
+            Button("Paste…", systemImage: "doc.on.clipboard", action: paste)
+                .accessibilityLabel("Paste tracks on disc \(number)")
+                .accessibilityIdentifier("manual.paste.\(number)")
+            if stacked {
+                if compact {
+                    addTrack.labelStyle(.iconOnly).help("Add track")
+                } else {
+                    addTrack
+                }
+            }
             if canRemove {
                 ManualRemoveButton(label: "Remove disc \(number)") {
                     if disc.tracks.contains(where: { !$0.title.isEmpty || !$0.duration.isEmpty }) {

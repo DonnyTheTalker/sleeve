@@ -3,13 +3,12 @@ import Foundation
 struct ManualAlbumDraft: Equatable, Sendable {
     struct Disc: Identifiable, Equatable, Sendable {
         let id = UUID()
-        var tracks = [Track()]
+        var tracks = [Track(placeholder: .initial)]
 
         var trackCount: Int { albumTracks.count }
 
         fileprivate var albumTracks: ArraySlice<Track> {
-            guard let last = tracks.last, last.isAutomatic,
-                  last.title.isEmpty, last.duration.isEmpty else { return tracks[...] }
+            guard tracks.last?.isEmptyPlaceholder(.automatic) == true else { return tracks[...] }
             return tracks.dropLast()
         }
 
@@ -18,27 +17,33 @@ struct ManualAlbumDraft: Equatable, Sendable {
                   !tracks[index].title.trimmed.isEmpty, tracks[index].hasValidDuration else { return nil }
             if index + 1 < tracks.count { return tracks[index + 1].id }
 
-            let next = Track(isAutomatic: true)
+            let next = Track(placeholder: .automatic)
             tracks.append(next)
             return next.id
         }
     }
 
+    enum Placeholder: Sendable { case initial, automatic }
+
     struct Track: Identifiable, Equatable, Sendable {
         let id = UUID()
         var title = "" {
             didSet {
-                if title != oldValue { isAutomatic = false }
+                if title != oldValue { placeholder = nil }
             }
         }
 
         var duration = "" {
             didSet {
-                if duration != oldValue { isAutomatic = false }
+                if duration != oldValue { placeholder = nil }
             }
         }
 
-        private(set) var isAutomatic = false
+        private(set) var placeholder: Placeholder?
+
+        func isEmptyPlaceholder(_ kind: Placeholder) -> Bool {
+            placeholder == kind && title.isEmpty && duration.isEmpty
+        }
 
         fileprivate var hasValidDuration: Bool {
             let value = duration.trimmed
@@ -128,7 +133,7 @@ struct ManualAlbumDraft: Equatable, Sendable {
         return nil
     }
 
-    private static func durationSeconds(_ duration: String) -> Int? {
+    static func durationSeconds(_ duration: String) -> Int? {
         let parts = duration.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2, parts[1].count == 2,
               parts[0].allSatisfy(\.isNumber), parts[1].allSatisfy(\.isNumber),
