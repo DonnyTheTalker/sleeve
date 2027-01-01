@@ -8,6 +8,13 @@ struct AlbumStore: Sendable {
         case conflictingRecording
     }
 
+    struct Summary: Equatable, Sendable {
+        let id: UUID
+        let title: String
+        let year: Int?
+        let credits: [StoredAlbum.Artist]
+    }
+
     let writer: any DatabaseWriter
 
     func insert(_ album: StoredAlbum) async throws {
@@ -43,6 +50,32 @@ struct AlbumStore: Sendable {
             FROM track JOIN recording_grade USING (recording_id)
             WHERE edition_id = ?
             """, arguments: [album.id, edition.id])
+        }
+    }
+
+    func summaries() async throws -> [Summary] {
+        try await writer.read { database in
+            let artists = try Row.fetchAll(database, sql: """
+            SELECT album_id, artist_id, artist.name FROM album_credit
+            LEFT JOIN artist ON artist.id = artist_id
+            ORDER BY album_id, position
+            """)
+            var credits: [UUID: [StoredAlbum.Artist]] = [:]
+            for row in artists {
+                let id: UUID = try row.decode(forColumn: "album_id")
+                try credits[id, default: []].append(StoredAlbum.Artist(row: row))
+            }
+
+            let albums = try Row.fetchAll(database, sql: """
+            SELECT id, title, year FROM album ORDER BY title COLLATE NOCASE, year, id
+            """)
+            return try albums.map { row in
+                let id: UUID = try row.decode(forColumn: "id")
+                guard let artists = credits[id] else { throw StoreError.incompleteAlbum }
+                return try Summary(
+                    id: id, title: row.decode(forColumn: "title"), year: row.decode(forColumn: "year"), credits: artists
+                )
+            }
         }
     }
 

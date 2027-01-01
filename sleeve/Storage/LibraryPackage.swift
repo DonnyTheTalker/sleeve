@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import GRDB
+import SQLite3
 
 enum LibraryPackage {
     private static let folders = ["Covers", "Portraits", "Backups"]
@@ -14,6 +15,16 @@ enum LibraryPackage {
     struct Descriptor: Equatable, Sendable {
         let url: URL
         let id: UUID
+    }
+
+    final class Access: Sendable {
+        private let end: @Sendable () -> Void
+
+        init(_ end: @escaping @Sendable () -> Void) {
+            self.end = end
+        }
+
+        deinit { end() }
     }
 
     enum Format: String, CaseIterable {
@@ -32,6 +43,37 @@ enum LibraryPackage {
     }
 
     static func open(at source: URL) async throws -> Descriptor {
+        try await withValidatedPackage(at: source) { ($0, false) }
+    }
+
+    static func writer(for library: Descriptor, access: Access) async throws -> DatabaseQueue {
+        try await withValidatedPackage(at: library.url) { opened in
+            guard opened.id == library.id else { throw OpenError.invalidPackage }
+            let mode = URLQueryItem(name: "mode", value: "rw")
+            let uri = opened.url.appending(component: databaseName).appending(queryItems: [mode])
+            var configuration = Configuration()
+            // GRDB retains the configuration through the last queued operation and connection teardown.
+            configuration.prepareDatabase { database in
+                try withExtendedLifetime(access) {
+                    try database.execute(sql: "PRAGMA trusted_schema = OFF")
+                    // macOS may persist WAL sidecars after close. Keep the journal mode, not the sidecars.
+                    var persist: Int32 = 0
+                    let connection = database.sqliteConnection
+                    guard sqlite3_db_readonly(connection, "main") == 0,
+                          sqlite3_file_control(connection, "main", SQLITE_FCNTL_PERSIST_WAL, &persist) == SQLITE_OK,
+                          try UUID.fetchOne(database, sql: "SELECT library_id FROM library_metadata") == opened.id
+                    else { throw OpenError.inaccessible }
+                }
+            }
+            let queue = try DatabaseQueue(path: uri.absoluteString, configuration: configuration)
+            let activeWAL = try queue.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") == "wal" }
+            return (queue, activeWAL)
+        }
+    }
+
+    private static func withValidatedPackage<Result>(
+        at source: URL, _ body: (Descriptor) throws -> (value: Result, activeWAL: Bool)
+    ) async throws -> Result {
         let url = source.absoluteURL
         guard isPackageURL(url) else { throw OpenError.invalidPackage }
         do {
@@ -45,7 +87,11 @@ enum LibraryPackage {
             let entries = try requiredEntries(in: package)
             let identity = try await readIdentity(in: url)
             guard try requiredEntries(in: package) == entries else { throw OpenError.invalidPackage }
-            return Descriptor(url: url, id: identity)
+            let (result, activeWAL) = try body(Descriptor(url: url, id: identity))
+            guard try requiredEntries(in: package, activeWAL: activeWAL) == entries else {
+                throw OpenError.invalidPackage
+            }
+            return result
         } catch let error as POSIXError {
             switch error.code {
             case .ENOENT, .ELOOP, .ENOTDIR, .ESTALE: throw OpenError.invalidPackage
@@ -59,17 +105,23 @@ enum LibraryPackage {
         }
     }
 
-    private static func requiredEntries(in package: DirectoryHandle) throws -> [EntryIdentity] {
+    private static func requiredEntries(
+        in package: DirectoryHandle, activeWAL: Bool = false
+    ) throws -> [EntryIdentity] {
         try package.verifyIdentity()
         var entries = try folders.map { try package.identity(of: $0, type: S_IFDIR) }
         try entries.append(package.identity(of: databaseName, type: S_IFREG))
         // An immutable connection would silently ignore pending changes in a journal.
         for suffix in ["-wal", "-shm", "-journal"] {
             var entry = stat()
-            guard fstatat(package.descriptor, databaseName + suffix, &entry, AT_SYMLINK_NOFOLLOW) == -1 else {
-                throw OpenError.invalidPackage
+            if fstatat(package.descriptor, databaseName + suffix, &entry, AT_SYMLINK_NOFOLLOW) == -1 {
+                if errno != ENOENT { try check(-1) }
+                continue
             }
-            if errno != ENOENT { try check(-1) }
+            // Only a freshly opened WAL connection can have created a shared index and an empty log.
+            guard activeWAL, entry.st_mode & S_IFMT == S_IFREG, entry.st_nlink == 1,
+                  suffix == "-shm" || (suffix == "-wal" && entry.st_size == 0)
+            else { throw OpenError.invalidPackage }
         }
         return entries
     }

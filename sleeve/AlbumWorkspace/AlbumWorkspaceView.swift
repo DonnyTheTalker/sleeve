@@ -162,15 +162,15 @@ struct AlbumWorkspaceView: View {
         let name = model.album.credits.map(\.name).joined(separator: ", ")
         let rated = model.ratedSongCount
         let count = model.albums.count
-        let albums = count == 1 ? "1 album" : "\(count) albums"
         let songs = rated == 1 ? "1 song" : "\(rated) songs"
+        let summary = count == 1 ? "\(songs) rated on this album" : "\(count) albums \u{00B7} \(songs) rated"
         return VStack(alignment: .leading, spacing: 4) {
             Text(name)
                 .font(.system(size: narrow ? 19 : 23, weight: .bold))
                 .lineLimit(narrow ? 1 : 2)
                 .accessibilityAddTraits(.isHeader)
                 .help(name)
-            Text("\(albums) \u{00B7} \(songs) rated")
+            Text(summary)
                 .font(.system(size: narrow ? 12 : 14))
                 .foregroundStyle(.white.opacity(0.74))
                 .lineLimit(1)

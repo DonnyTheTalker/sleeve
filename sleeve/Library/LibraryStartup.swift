@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Observation
 
 @MainActor
@@ -13,12 +14,18 @@ final class LibraryStartup {
     }
 
     private(set) var phase: Phase = .busy
+    private(set) var selectedAlbumID: UUID?
     private let bookmarks: LibraryBookmarks?
     #if DEBUG
         private(set) var lifecycle: LibraryLifecycleFixture?
     #endif
     private var didStart = false
     private var pendingFinderURLs: [URL] = []
+    private var writer: Task<DatabaseQueue, Error>?
+    private var closing: Task<Void, Error>?
+    private var pendingSaves = 0
+    private var terminationReply: (@MainActor (Bool) -> Void)?
+    private(set) var saveFailure: String?
     private var expectedID: UUID?
     private var previousLibrary: LibraryPackage.Descriptor?
 
@@ -29,6 +36,9 @@ final class LibraryStartup {
     var canCancelChoice: Bool {
         phase == .choosing && previousLibrary != nil
     }
+
+    var isSaving: Bool { pendingSaves > 0 }
+    var canChangeLibrary: Bool { !isSaving && saveFailure == nil && terminationReply == nil }
 
     init() {
         #if DEBUG
@@ -62,6 +72,87 @@ final class LibraryStartup {
         self.bookmarks = bookmarks
     }
 
+    func albumStore(for library: LibraryPackage.Descriptor) async throws -> AlbumStore {
+        guard phase == .ready(library), terminationReply == nil, let bookmarks else { throw CancellationError() }
+        let opening = writer ?? Task { try await bookmarks.writer(for: library) }
+        writer = opening
+        let queue: DatabaseQueue
+        do {
+            queue = try await opening.value
+        } catch {
+            if writer == opening { writer = nil }
+            throw error
+        }
+        guard writer == opening, phase == .ready(library), terminationReply == nil else { throw CancellationError() }
+        return AlbumStore(writer: queue)
+    }
+
+    /// Changing libraries and quitting can overlap. Close once, even if a window still retains the queue.
+    private func closeWriter() async throws {
+        guard let writer else { return }
+        if let closing { return try await closing.value }
+        let task = Task.detached {
+            if let queue = try? await writer.value { try queue.close() }
+        }
+        closing = task
+        defer { closing = nil }
+        try await task.value
+        self.writer = nil
+    }
+
+    func selectAlbum(_ id: UUID?, in library: LibraryPackage.Descriptor) {
+        guard phase == .ready(library), canChangeLibrary else { return }
+        selectedAlbumID = id
+    }
+
+    /// The window can close while the model still owns a live transaction.
+    func ratingSaves(for albumID: UUID, in library: LibraryPackage.Descriptor) -> AlbumWorkspaceModel.SaveScope {
+        AlbumWorkspaceModel.SaveScope(begin: { [self] in
+            guard phase == .ready(library), selectedAlbumID == albumID, terminationReply == nil else { return false }
+            pendingSaves += 1
+            return true
+        }, end: finishSave)
+    }
+
+    func deferTermination(_ reply: @escaping @MainActor (Bool) -> Void) -> Bool {
+        guard isSaving || writer != nil else { return false }
+        guard terminationReply == nil else { return true }
+        terminationReply = reply
+        if !isSaving { closeAndReply() }
+        return true
+    }
+
+    private func closeAndReply() {
+        Task {
+            if saveFailure == nil {
+                do {
+                    try await closeWriter()
+                } catch {
+                    saveFailure = "Could not close the library."
+                }
+            }
+            let reply = terminationReply
+            terminationReply = nil
+            reply?(saveFailure == nil)
+        }
+    }
+
+    private func finishSave(_ error: String?) {
+        if let error { saveFailure = error }
+        pendingSaves -= 1
+        guard !isSaving else { return }
+        if terminationReply != nil {
+            closeAndReply()
+        } else {
+            processFinderRequests()
+        }
+    }
+
+    func acknowledgeSaveFailure() {
+        saveFailure = nil
+        processFinderRequests()
+    }
+
     func start() async {
         guard !didStart, let bookmarks else { return }
         didStart = true
@@ -88,7 +179,11 @@ final class LibraryStartup {
         #endif
         guard hasStorage, url.isFileURL else { return }
         pendingFinderURLs.append(url)
-        guard !didStart || phase != .busy else { return }
+        processFinderRequests()
+    }
+
+    private func processFinderRequests() {
+        guard !pendingFinderURLs.isEmpty, canChangeLibrary, !didStart || phase != .busy else { return }
         didStart = true
         finish(phase)
     }
@@ -104,6 +199,7 @@ final class LibraryStartup {
     }
 
     func chooseAnother() {
+        guard canChangeLibrary else { return }
         switch phase {
         case let .ready(library): previousLibrary = library
         case .locate: expectedID = nil
@@ -144,9 +240,14 @@ final class LibraryStartup {
         let previous = phase
         if selection != .finder { phase = .busy }
         do {
+            try await closeWriter()
             let opened = try await bookmarks.select(
                 url, creating: selection == .create, expectedID: selection == .open ? expectedID : nil
             )
+            #if DEBUG
+                if selection == .create { try await lifecycle?.seedIfRequested(opened) }
+            #endif
+            selectedAlbumID = nil
             previousLibrary = nil
             expectedID = nil
             finish(.ready(opened))

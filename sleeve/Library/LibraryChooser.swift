@@ -24,11 +24,13 @@ struct LibraryChooser: View {
             ProgressView()
                 .accessibilityLabel("Loading library")
         case let .ready(library):
-            ArtistsView()
-                .id(library.id)
-            #if DEBUG
-                .accessibilityIdentifier("library.\(library.id.uuidString)", isEnabled: startup.lifecycle != nil)
-            #endif
+            if startup.hasStorage {
+                LibraryWorkspace(startup: startup, library: library)
+                    .id(library.id)
+                    .id(library.url)
+            } else {
+                ArtistsView()
+            }
         case .locate:
             prompt(
                 "Locate Library", symbol: "folder.badge.questionmark",
