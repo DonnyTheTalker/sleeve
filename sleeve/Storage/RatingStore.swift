@@ -4,6 +4,8 @@ import GRDB
 extension Grade: DatabaseValueConvertible {}
 
 struct RatingStore: Sendable {
+    struct StaleRating: Error {}
+
     private enum StoreError: Error {
         case unknownTarget
         case invalidOrder
@@ -49,6 +51,7 @@ struct RatingStore: Sendable {
         recordingID: UUID,
         albumID: UUID? = nil,
         insertionIndex: Int? = nil,
+        expected: AlbumRating? = nil,
         at date: Date
     ) async throws {
         try await writer.write { database in
@@ -67,6 +70,10 @@ struct RatingStore: Sendable {
                     throw StoreError.unknownTarget
                 }
                 return try session.decode(forColumn: "id")
+            }
+            if let expected {
+                guard let albumID, let sessionID else { throw StoreError.unknownTarget }
+                try Self.validate(expected, sessionID: sessionID, slots: Self.slots(for: albumID, in: database))
             }
             if insertionIndex != nil, albumID == nil || grade == nil || grade == old {
                 throw StoreError.invalidOrder
@@ -87,10 +94,18 @@ struct RatingStore: Sendable {
         }
     }
 
-    func setOrder(_ positions: [AlbumRating.Position], for grade: Grade, albumID: UUID) async throws {
+    func setOrder(
+        _ positions: [AlbumRating.Position],
+        for grade: Grade,
+        albumID: UUID,
+        expected: AlbumRating? = nil
+    ) async throws {
         try await writer.write { database in
-            guard try Self.session(for: albumID, in: database) != nil else { throw StoreError.unknownTarget }
+            guard let session = try Self.session(for: albumID, in: database) else { throw StoreError.unknownTarget }
             var slots = try Self.slots(for: albumID, in: database)
+            if let expected {
+                try Self.validate(expected, sessionID: session.decode(forColumn: "id"), slots: slots)
+            }
             let indices = slots.indices.filter { slots[$0].track.grade == grade }
             guard positions.count == indices.count else { throw StoreError.invalidOrder }
             var tier: [AlbumRating.Position: Slot] = [:]
@@ -104,6 +119,10 @@ struct RatingStore: Sendable {
             }
             try Self.save(slots, for: albumID, in: database)
         }
+    }
+
+    private static func validate(_ expected: AlbumRating, sessionID: UUID, slots: [Slot]) throws {
+        guard expected.sessionID == sessionID, expected.tracks == slots.map(\.track) else { throw StaleRating() }
     }
 
     private static func session(for albumID: UUID, in database: Database) throws -> Row? {
