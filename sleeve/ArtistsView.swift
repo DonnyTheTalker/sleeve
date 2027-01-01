@@ -2,43 +2,120 @@ import SwiftUI
 
 @MainActor
 struct ArtistsView: View {
-    @State private var filter = ""
+    private let artists: [LibraryArtist]
+    private let filter: Binding<String>?
+    private let openAlbum: (UUID) -> Void
+    @State private var localFilter = ""
+
+    init() {
+        artists = []
+        filter = nil
+        openAlbum = { _ in }
+    }
+
+    init(artists: [LibraryArtist], filter: Binding<String>, openAlbum: @escaping (UUID) -> Void) {
+        self.artists = artists
+        self.filter = filter
+        self.openAlbum = openAlbum
+    }
+
+    var body: some View {
+        let query = filter ?? $localFilter
+        let matches = LibraryArtist.matching(artists, filter: query.wrappedValue)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        HStack(spacing: 9) {
+                            Image(systemName: "square.stack.3d.up")
+                                .font(.system(size: 17))
+                                .accessibilityHidden(true)
+                            Text("sleeve")
+                                .font(.system(size: 20, weight: .bold))
+                        }
+                        Divider().frame(height: 18)
+                        heading(matches.count)
+                    }
+                    .fixedSize()
+                    heading(matches.count)
+                }
+                .layoutPriority(1)
+                Spacer(minLength: 10)
+                ArtistFilterField(filter: query)
+                    .frame(minWidth: 130, maxWidth: 220)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 50)
+            .background(Color(red: 0.12, green: 0.12, blue: 0.13))
+            .overlay(alignment: .bottom) { Divider() }
+            if matches.isEmpty {
+                VStack(spacing: 20) {
+                    recordSleeve
+                    Text(ArtistsEmptyState(filter: query.wrappedValue) == .emptyLibrary
+                        ? "No artists yet" : "No matching artists")
+                        .font(.title2.weight(.medium))
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    let column = GridItem(.adaptive(minimum: 298, maximum: 420), spacing: 20)
+                    LazyVGrid(columns: [column], alignment: .leading, spacing: 20) {
+                        ForEach(matches) { artist in
+                            ArtistTile(artist: artist, openAlbum: openAlbum)
+                        }
+                    }
+                    .padding(20)
+                }
+            }
+        }
+        .frame(minWidth: 360, minHeight: 320)
+        .background(Color(white: 0.045))
+    }
+
+    private func heading(_ count: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Text("Artists")
+                .font(.system(size: 16, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text(String(count))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(count == 1 ? "1 artist" : "\(count) artists")
+        }
+        .fixedSize()
+    }
+
+    private var recordSleeve: some View {
+        let cover = RoundedRectangle(cornerRadius: 4)
+        return HStack(spacing: -44) {
+            cover
+                .fill(Color(nsColor: .windowBackgroundColor))
+                .overlay { cover.strokeBorder(.secondary) }
+                .overlay {
+                    Image(systemName: "music.note")
+                        .font(.system(size: 34, weight: .medium))
+                }
+                .frame(width: 90, height: 90)
+                .zIndex(1)
+            Image(systemName: "opticaldisc")
+                .resizable()
+                .scaledToFit()
+                .fontWeight(.light)
+                .foregroundStyle(.secondary)
+                .frame(width: 86, height: 86)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct ArtistFilterField: View {
+    @Binding var filter: String
     @FocusState private var isFilterFocused: Bool
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("Artists")
-                        .font(.system(size: 34, weight: .semibold, design: .serif))
-                        .accessibilityAddTraits(.isHeader)
-                    Text("0")
-                        .font(.system(.title3, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("0 artists")
-                }
-                .fixedSize()
-                Spacer(minLength: 16)
-                filterField
-            }
-            .padding(.vertical, 18)
-            Divider()
-            VStack(spacing: 20) {
-                recordSleeve
-                Text(ArtistsEmptyState(filter: filter) == .emptyLibrary ? "No artists yet" : "No matching artists")
-                    .font(.title2.weight(.medium))
-                    .multilineTextAlignment(.center)
-            }
-            .padding(.bottom, 24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .padding(.horizontal, 24)
-        .frame(minWidth: 360, minHeight: 320)
-        .background(Color(nsColor: .textBackgroundColor))
-    }
-
-    private var filterField: some View {
-        let outline = RoundedRectangle(cornerRadius: 7)
+        let outline = RoundedRectangle(cornerRadius: 6)
         return HStack(spacing: 6) {
             Image(systemName: "line.3.horizontal.decrease")
                 .foregroundStyle(.secondary)
@@ -77,14 +154,14 @@ struct ArtistsView: View {
             }
         }
         .padding(.horizontal, 10)
-        .frame(maxWidth: 220, minHeight: 32)
+        .frame(minHeight: 30)
         .background {
             outline.fill(.quaternary)
                 .onTapGesture { isFilterFocused = true }
         }
         .overlay {
             outline.strokeBorder(
-                isFilterFocused ? Color.primary : Color(white: 0.52),
+                isFilterFocused ? Color.primary : Color(white: 0.32),
                 lineWidth: isFilterFocused ? 2 : 1
             )
             .allowsHitTesting(false)
@@ -94,27 +171,5 @@ struct ArtistsView: View {
     private func clearFilter() {
         filter = ""
         isFilterFocused = true
-    }
-
-    private var recordSleeve: some View {
-        let cover = RoundedRectangle(cornerRadius: 4)
-        return HStack(spacing: -44) {
-            cover
-                .fill(Color(nsColor: .windowBackgroundColor))
-                .overlay { cover.strokeBorder(.secondary) }
-                .overlay {
-                    Image(systemName: "music.note")
-                        .font(.system(size: 34, weight: .medium))
-                }
-                .frame(width: 90, height: 90)
-                .zIndex(1)
-            Image(systemName: "opticaldisc")
-                .resizable()
-                .scaledToFit()
-                .fontWeight(.light)
-                .foregroundStyle(.secondary)
-                .frame(width: 86, height: 86)
-        }
-        .accessibilityHidden(true)
     }
 }

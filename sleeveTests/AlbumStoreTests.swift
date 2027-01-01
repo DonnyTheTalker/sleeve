@@ -34,10 +34,65 @@ final class AlbumStoreTests {
         try await queue.write { try $0.execute(sql: "DELETE FROM track") }
         let summaries = try await store.summaries()
         let expected = [solo, joint].sorted { $0.id.uuidString < $1.id.uuidString }.map {
-            AlbumStore.Summary(id: $0.id, title: $0.title, year: $0.year, credits: $0.credits)
+            AlbumStore.Summary(id: $0.id, title: $0.title, year: $0.year, credits: $0.credits,
+                               grade: nil, ratedCount: 0, trackCount: 0)
         }
         #expect(summaries == expected)
         await #expect(throws: AlbumStore.StoreError.incompleteAlbum) { try await store.album(id: joint.id) }
+    }
+
+    @Test
+    func summariesKeepAlbumGradeIndependentOfTrackProgress() async throws {
+        let recording = StoredAlbum.Recording(id: UUID(), title: "Drift", durationSeconds: nil, credits: [first])
+        let track = StoredAlbum.Track(disc: 1, position: 1, recording: recording)
+        let edition = StoredAlbum.Edition(id: UUID(), title: nil, tracks: [track])
+        let album = StoredAlbum(id: UUID(), title: "Signals", year: nil, credits: [first], edition: edition)
+        try await store.insert(album)
+        let ratings = RatingStore(writer: queue)
+        let date = Date(timeIntervalSince1970: 100)
+
+        func summary(_ grade: Grade?, rated: Int) -> AlbumStore.Summary {
+            AlbumStore.Summary(id: album.id, title: album.title, year: nil, credits: album.credits,
+                               grade: grade, ratedCount: rated, trackCount: 1)
+        }
+
+        #expect(try await store.summaries() == [summary(nil, rated: 0)])
+        try await ratings.setAlbumGrade(.tierA, albumID: album.id, at: date)
+        #expect(try await store.summaries() == [summary(.tierA, rated: 0)])
+        try await ratings.setRecordingGrade(.tierS, recordingID: recording.id, albumID: album.id, at: date)
+        #expect(try await store.summaries() == [summary(.tierA, rated: 1)])
+        try await ratings.setAlbumGrade(.tierB, albumID: album.id, at: date)
+        #expect(try await store.summaries() == [summary(.tierB, rated: 1)])
+        try await ratings.setAlbumGrade(nil, albumID: album.id, at: date)
+        #expect(try await store.summaries() == [summary(nil, rated: 1)])
+    }
+
+    @Test
+    func summariesCountSharedGradesPerPositionNotPerRecordingOrCredit() async throws {
+        let shared = StoredAlbum.Recording(id: UUID(), title: "Drift", durationSeconds: nil, credits: [first])
+        let other = StoredAlbum.Recording(id: UUID(), title: "Drift", durationSeconds: nil, credits: [first])
+        let opening = StoredAlbum.Track(disc: 1, position: 1, recording: shared)
+        let alternate = StoredAlbum.Track(disc: 1, position: 2, recording: other)
+        let repeatTrack = StoredAlbum.Track(disc: 2, position: 1, recording: shared)
+        let solo = album(credits: [first], tracks: [opening])
+        let joint = album(credits: [second, first], tracks: [opening, alternate, repeatTrack])
+        let ratings = RatingStore(writer: queue)
+        let date = Date(timeIntervalSince1970: 100)
+        try await store.insert(solo)
+        try await ratings.setRecordingGrade(.tierB, recordingID: shared.id, albumID: solo.id, at: date)
+        try await store.insert(joint)
+
+        let saved = try await store.summaries()
+        #expect(saved.count == 2)
+        #expect(saved.contains(AlbumStore.Summary(id: solo.id, title: solo.title, year: solo.year,
+                                                  credits: solo.credits, grade: nil, ratedCount: 1, trackCount: 1)))
+        #expect(saved.contains(AlbumStore.Summary(id: joint.id, title: joint.title, year: joint.year,
+                                                  credits: joint.credits, grade: nil, ratedCount: 2, trackCount: 3)))
+
+        try await ratings.setRecordingGrade(.tierS, recordingID: shared.id, albumID: joint.id, at: date)
+        #expect(try await store.summaries() == saved)
+        try await ratings.setRecordingGrade(nil, recordingID: shared.id, albumID: joint.id, at: date)
+        #expect(try await store.summaries().map(\.ratedCount) == [0, 0])
     }
 
     @Test

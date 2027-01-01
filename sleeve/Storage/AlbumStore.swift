@@ -13,6 +13,9 @@ struct AlbumStore: Sendable {
         let title: String
         let year: Int?
         let credits: [StoredAlbum.Artist]
+        let grade: Grade?
+        let ratedCount: Int
+        let trackCount: Int
     }
 
     let writer: any DatabaseWriter
@@ -66,14 +69,25 @@ struct AlbumStore: Sendable {
                 try credits[id, default: []].append(StoredAlbum.Artist(row: row))
             }
 
+            // Version 1 has one saved edition per album. Count positions before attaching artist credits.
             let albums = try Row.fetchAll(database, sql: """
-            SELECT id, title, year FROM album ORDER BY title COLLATE NOCASE, year, id
+            SELECT album.id, album.title, album.year, rating_session.grade,
+                   count(recording_grade.grade) AS rated_count, count(track.position) AS track_count
+            FROM album
+            LEFT JOIN rating_session ON rating_session.album_id = album.id
+            LEFT JOIN edition ON edition.album_id = album.id
+            LEFT JOIN track ON track.edition_id = edition.id
+            LEFT JOIN recording_grade ON recording_grade.recording_id = track.recording_id
+            GROUP BY album.id
+            ORDER BY album.title COLLATE NOCASE, album.year, album.id
             """)
             return try albums.map { row in
                 let id: UUID = try row.decode(forColumn: "id")
                 guard let artists = credits[id] else { throw StoreError.incompleteAlbum }
                 return try Summary(
-                    id: id, title: row.decode(forColumn: "title"), year: row.decode(forColumn: "year"), credits: artists
+                    id: id, title: row.decode(forColumn: "title"), year: row.decode(forColumn: "year"),
+                    credits: artists, grade: row.decode(forColumn: "grade"),
+                    ratedCount: row.decode(forColumn: "rated_count"), trackCount: row.decode(forColumn: "track_count")
                 )
             }
         }
