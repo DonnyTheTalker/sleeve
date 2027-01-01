@@ -22,6 +22,33 @@ final class AlbumStoreTests {
     }
 
     @Test
+    func summariesKeepDistinctAlbumsAndOrderedCreditsWithoutLoadingTracks() async throws {
+        #expect(try await store.summaries().isEmpty)
+        let recording = StoredAlbum.Recording(id: UUID(), title: "Drift", durationSeconds: nil, credits: [first])
+        let track = StoredAlbum.Track(disc: 1, position: 1, recording: recording)
+        let solo = album(credits: [first], tracks: [track])
+        let joint = album(credits: [second, first], tracks: [track])
+        try await store.insert(solo)
+        try await store.insert(joint)
+
+        try await queue.write { try $0.execute(sql: "DELETE FROM track") }
+        let summaries = try await store.summaries()
+        let expected = [solo, joint].sorted { $0.id.uuidString < $1.id.uuidString }.map {
+            AlbumStore.Summary(id: $0.id, title: $0.title, year: $0.year, credits: $0.credits)
+        }
+        #expect(summaries == expected)
+        await #expect(throws: AlbumStore.StoreError.incompleteAlbum) { try await store.album(id: joint.id) }
+    }
+
+    @Test
+    func missingCreditsDoNotLookLikeAnEmptyLibrary() async throws {
+        try await queue.write {
+            try $0.execute(sql: "INSERT INTO album (id, title) VALUES (?, ?)", arguments: [UUID(), "Signals"])
+        }
+        await #expect(throws: AlbumStore.StoreError.incompleteAlbum) { try await store.summaries() }
+    }
+
+    @Test
     func reopensDistinctOccurrencesInDiscOrder() async throws {
         let shared = StoredAlbum.Recording(
             id: UUID(), title: "1979", durationSeconds: nil, credits: [second, first]

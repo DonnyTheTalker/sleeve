@@ -140,7 +140,7 @@ struct TrackDragGesture: ViewModifier {
                         guard !model.isBusy, let source = drag.source else { return }
                         let grades = model.sections.map(\.grade)
                         guard let hit = drag.hit(at: value.location, grades: grades) else { return }
-                        Task { await model.drop(source, on: hit.target) }
+                        model.submitDrop(source, on: hit.target)
                     }
             )
             .onChange(of: tracking) {

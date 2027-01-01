@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import GRDB
 
 struct LibraryBookmarks: Sendable {
     struct Selection: Codable {
@@ -32,7 +33,7 @@ struct LibraryBookmarks: Sendable {
         return (url, stale)
     }
 
-    var beginAccess: @Sendable (URL) -> (() -> Void)? = { url in
+    var beginAccess: @Sendable (URL) -> (@Sendable () -> Void)? = { url in
         guard url.startAccessingSecurityScopedResource() else { return nil }
         return { url.stopAccessingSecurityScopedResource() }
     }
@@ -62,6 +63,19 @@ struct LibraryBookmarks: Sendable {
         guard opened.id == selection.id else { return nil }
         if resolved.stale { try save(opened) }
         return opened
+    }
+
+    func writer(for library: LibraryPackage.Descriptor) async throws -> DatabaseQueue {
+        guard let selection = try await load() else { throw LibraryPackage.OpenError.inaccessible }
+        guard selection.id == library.id else { throw Failure.differentLibrary }
+        let resolved = try resolve(selection.bookmark).url
+        guard let endAccess = beginAccess(resolved) else { throw LibraryPackage.OpenError.inaccessible }
+        let access = LibraryPackage.Access(endAccess)
+        guard !isInTrash(resolved) else { throw Failure.inTrash }
+        guard resolved.resolvingSymlinksInPath().path == library.url.resolvingSymlinksInPath().path else {
+            throw Failure.differentLibrary
+        }
+        return try await LibraryPackage.writer(for: .init(url: resolved, id: library.id), access: access)
     }
 
     func select(_ url: URL, creating: Bool, expectedID: UUID?) async throws -> LibraryPackage.Descriptor {

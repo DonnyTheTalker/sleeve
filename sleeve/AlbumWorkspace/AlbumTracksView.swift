@@ -43,7 +43,7 @@ struct AlbumTracksView: View {
                                 section: section, index: index, grades: grades, drag: drag,
                                 model: model, position: $position
                             ) { selection in
-                                Task { await model.setTrackGrade(selection, for: track, albumID: albumID) }
+                                model.submitTrackGrade(selection, for: track, albumID: albumID)
                             }
                             .trackDropRegion(row.id, grade: section.grade, in: drag)
                             .modifier(TrackDragGesture(track: track, model: model, drag: drag))
@@ -203,8 +203,9 @@ private struct AlbumTrackRow: View {
         guard !showsPicker, !drag.isTracking, !model.isBusy, let grade,
               let source = model.dropSource(for: track), source.grade == grade else { return }
         isFocused = true
+        guard let move = model.submitDrop(source, on: target) else { return }
         Task {
-            await model.drop(source, on: target)
+            await move.value
             guard isFocused, model.album.id == source.albumID else { return }
             position.scrollTo(id: TrackRowID.track(source.track.slot))
         }

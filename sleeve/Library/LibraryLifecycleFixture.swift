@@ -1,9 +1,11 @@
 #if DEBUG
     import AppKit
+    import GRDB
 
     struct LibraryLifecycleFixture {
         let newLibraryDirectory: URL?
         let bookmarks: LibraryBookmarks
+        private let seedPackage: URL?
 
         init?(mode: String?, session: String?) {
             guard mode == "lifecycle" || mode == "lifecycle-reopen",
@@ -16,6 +18,7 @@
             if mode == "lifecycle" {
                 guard mkdir(root.path, 0o700) == 0 else { return nil }
                 newLibraryDirectory = root
+                seedPackage = ProcessInfo.processInfo.environment["SLEEVE_UI_TEST_SEED_ALBUM"] == "1" ? package : nil
             } else {
                 let files = FileManager.default
                 guard let folder = try? files.attributesOfItem(atPath: root.path),
@@ -23,6 +26,7 @@
                       let selection = try? files.attributesOfItem(atPath: file.path),
                       selection[.type] as? FileAttributeType == .typeRegular else { return nil }
                 newLibraryDirectory = nil
+                seedPackage = nil
                 _ = NotificationCenter.default.addObserver(
                     forName: NSApplication.willTerminateNotification, object: nil, queue: nil
                 ) { _ in
@@ -39,6 +43,31 @@
                 return resolved
             }
             bookmarks = store
+        }
+
+        func seedIfRequested(_ library: LibraryPackage.Descriptor) async throws {
+            guard let seedPackage else { return }
+            guard library.url == seedPackage,
+                  library.url.resolvingSymlinksInPath().path == seedPackage.path
+            else {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+
+            let credits = [StoredAlbum.Artist(id: UUID(), name: "Paper Coast")]
+            let tracks = ["Blue Hour", "High Water", "Low Tide"].enumerated().map { index, title in
+                let recording = StoredAlbum.Recording(id: UUID(), title: title, durationSeconds: nil, credits: credits)
+                return StoredAlbum.Track(disc: 1, position: index + 1, recording: recording)
+            }
+            let album = StoredAlbum(id: UUID(), title: "Sound Lines", year: 2016, credits: credits,
+                                    edition: .init(id: UUID(), title: nil, tracks: tracks))
+            let writer = try await bookmarks.writer(for: library)
+            do {
+                try await AlbumStore(writer: writer).insert(album)
+            } catch {
+                try? writer.close()
+                throw error
+            }
+            try writer.close()
         }
     }
 #endif

@@ -128,7 +128,7 @@ struct AlbumGradeView: View {
         let label = grade == nil ? "Clear album grade" : "Album grade \(value)"
         let setGrade: () -> Void = {
             focusedGrade = value
-            Task { await model.setGrade(grade) }
+            model.submitGrade(grade)
         }
         return Button(action: setGrade) {
             GradeChip(grade: grade, size: 33, active: selected, width: compact ? 32 : 36)

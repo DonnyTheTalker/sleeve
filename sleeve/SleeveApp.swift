@@ -4,8 +4,10 @@ import SwiftUI
 @main
 @MainActor
 struct SleeveApp: App {
-    @State private var startup = LibraryStartup()
+    @NSApplicationDelegateAdaptor(SleeveAppDelegate.self) private var delegate
     @State private var pendingPanel: NSOpenPanel?
+
+    private var startup: LibraryStartup { delegate.startup }
 
     #if DEBUG
         private let isAlbumDemo = ProcessInfo.processInfo.environment["SLEEVE_UI_TEST"] == "album"
@@ -35,6 +37,7 @@ struct SleeveApp: App {
                 if case .ready = startup.phase {
                     Button("Change Library…", action: startup.chooseAnother)
                         .keyboardShortcut("o")
+                        .disabled(!startup.canChangeLibrary)
                 }
             }
         }
@@ -42,9 +45,17 @@ struct SleeveApp: App {
 
     private var library: some View {
         LibraryChooser(startup: startup, pendingPanel: $pendingPanel)
-            .frame(minWidth: 360, maxWidth: .infinity, minHeight: 320, maxHeight: .infinity)
+            .frame(minWidth: 360, maxWidth: .infinity, minHeight: minimumHeight, maxHeight: .infinity)
             .background(Color(nsColor: .textBackgroundColor))
             .preferredColorScheme(.dark)
+            .alert("Rating changes", isPresented: Binding(
+                get: { !startup.isSaving && startup.saveFailure != nil },
+                set: { if !$0 { startup.acknowledgeSaveFailure() } }
+            )) {
+                Button("OK") {}
+            } message: {
+                Text(startup.saveFailure ?? "")
+            }
             .handlesExternalEvents(preferring: ["file:"], allowing: ["file:"])
             .onOpenURL { url in
                 guard startup.hasStorage, url.isFileURL else { return }
@@ -54,5 +65,20 @@ struct SleeveApp: App {
                 panel?.cancel(nil)
             }
             .task { await startup.start() }
+    }
+
+    private var minimumHeight: CGFloat {
+        if case .ready = startup.phase, startup.selectedAlbumID != nil { return 480 }
+        return 320
+    }
+}
+
+@MainActor
+private final class SleeveAppDelegate: NSObject, NSApplicationDelegate {
+    let startup = LibraryStartup()
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let deferred = startup.deferTermination { sender.reply(toApplicationShouldTerminate: $0) }
+        return deferred ? .terminateLater : .terminateNow
     }
 }
