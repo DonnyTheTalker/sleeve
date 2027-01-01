@@ -19,11 +19,15 @@ struct LibraryTrash: Sendable {
 
         // The sandbox can report a different Trash or deny the relationship query.
         let path = url.pathComponents
-        if path.contains(".Trash"), let home = home() {
-            if path.starts(with: home.pathComponents + [".Trash"]) { return true }
+        func matches(_ root: URL, _ suffix: [String]) -> Bool {
+            if path.starts(with: root.pathComponents + suffix) { return true }
+            // The opened directory and the account or volume root can use different aliases.
+            let resolvedRoot = root.resolvingSymlinksInPath().pathComponents
+            return url.resolvingSymlinksInPath().pathComponents.starts(with: resolvedRoot + suffix)
         }
+        if path.contains(".Trash"), let home = home(), matches(home, [".Trash"]) { return true }
         if path.contains(".Trashes"), let volume = volume(url) {
-            return path.starts(with: volume.pathComponents + [".Trashes", String(userID)])
+            return matches(volume, [".Trashes", String(userID)])
         }
         return false
     }

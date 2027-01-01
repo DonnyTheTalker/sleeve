@@ -269,6 +269,9 @@ extension LibraryStartup {
             finish(.ready(opened))
         } catch is CancellationError where selection != .finder {
             finish(previous)
+        } catch LibraryBookmarks.Failure.cannotSave where selection == .create {
+            // A failed rollback is reported separately as CleanupFailure.
+            finish(.failed("Could not save access to the new library. Choose New Library to try again."))
         } catch {
             finish(.failed(message(for: error)))
         }
