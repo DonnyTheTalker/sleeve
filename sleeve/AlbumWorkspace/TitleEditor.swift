@@ -113,7 +113,7 @@ struct TitleEditor: View {
         let label = edit.track == nil ? "Album title" : "Track title"
         return VStack(alignment: .leading, spacing: 6) {
             Text(label).fontWeight(.semibold).foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField(label, text: Binding(get: { edit.draft }, set: edit.update))
+            TextField(label, text: Binding(get: { edit.draft }, set: { edit.update($0) }))
                 .labelsHidden()
                 .font(.system(size: 16))
                 .controlSize(.large)
