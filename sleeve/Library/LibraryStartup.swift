@@ -15,7 +15,7 @@ final class LibraryStartup {
     private(set) var phase: Phase = .busy
     private(set) var selectedAlbumID: UUID?
     private(set) var selectedArtistID: UUID?
-    let titles = TitleEditing()
+    let albumPage = AlbumPage()
     private(set) var manualEntry: ManualEntry?
     private let bookmarks: LibraryBookmarks?
     #if DEBUG
@@ -23,7 +23,7 @@ final class LibraryStartup {
     #endif
     private var didStart = false
     private var pendingFinderURLs: [URL] = []
-    private var pendingManualSelection: ManualSelection?
+    private var pendingSelection: SavedSelection?
     private var unconfirmedAlbumID: UUID?
     private var session: Task<LibraryPackage.Session, Error>?
     private(set) var artwork: ArtworkSession?
@@ -40,7 +40,7 @@ final class LibraryStartup {
     var needsArtistReload: Bool { manualEntry == nil && unconfirmedAlbumID != nil }
     var isTerminating: Bool { terminationReply != nil }
     var isIdle: Bool { !isSaving && saveFailure == nil && !isTerminating }
-    var canChangeLibrary: Bool { isIdle && manualEntry == nil && artworkEdit == nil && titleEdit == nil }
+    var canChangeLibrary: Bool { isIdle && manualEntry == nil && artworkEdit == nil && !albumPage.isEditing }
 
     init() {
         #if DEBUG
@@ -102,28 +102,24 @@ final class LibraryStartup {
         try await task.value
         artwork?.resetPage()
         artwork = nil
-        titles.resetPage()
+        albumPage.resetPage()
         manualEntry = nil
         unconfirmedAlbumID = nil
         self.session = nil
     }
 
     func selectAlbum(_ id: UUID?, in library: LibraryPackage.Descriptor, artistID: UUID? = nil) {
-        guard phase == .ready(library), canChangeLibrary else { return }
-        if selectedAlbumID != id || selectedArtistID != artistID {
-            titles.resetPage()
-            artwork?.resetPage()
-        }
-        selectedAlbumID = id
-        selectedArtistID = id == nil ? nil : artistID
+        guard phase == .ready(library), canChangeLibrary,
+              selectedAlbumID != id || selectedArtistID != artistID else { return }
+        updateSelection(id, artist: artistID, in: library)
     }
 
     /// The window can close while the model still owns a live transaction.
     func ratingSaves(for albumID: UUID, in library: LibraryPackage.Descriptor) -> AlbumWorkspaceModel.SaveScope {
-        let sessionID = artwork?.id
+        let sessionID = artwork?.id, ratings = albumPage.ratingID
         return AlbumWorkspaceModel.SaveScope(begin: { [self] in
-            guard phase == .ready(library), selectedAlbumID == albumID, terminationReply == nil,
-                  artwork?.id == sessionID, artworkEdit == nil, titleEdit == nil else { return false }
+            guard phase == .ready(library), selectedAlbumID == albumID, !isTerminating, artwork?.id == sessionID,
+                  albumPage.ratingID == ratings, artworkEdit == nil, !albumPage.isEditing else { return false }
             pendingSaves += 1
             return true
         }, end: finishSave)
@@ -139,7 +135,7 @@ final class LibraryStartup {
 
     private func closeAndReply() {
         // Acknowledging a failure before the task runs must not approve a pending Quit.
-        let failed = saveFailure != nil || artwork?.failed == true || titleEdit?.failedSave == true
+        let failed = saveFailure != nil || artwork?.failed == true || albumPage.failedSave
         Task {
             if !failed {
                 do {
@@ -243,7 +239,7 @@ extension LibraryStartup {
     /// Wait for the current write (including stale bookmark renewal) before opening the next URL.
     private func finish(_ result: Phase) {
         guard !pendingFinderURLs.isEmpty else {
-            pendingManualSelection = nil
+            pendingSelection = nil
             phase = result
             return
         }
@@ -270,7 +266,7 @@ extension LibraryStartup {
                 if selection == .create { try await lifecycle?.seedIfRequested(opened) }
             #endif
             // Validate every Finder open, including copies that share the original UUID.
-            if selection == .finder, let target = pendingManualSelection {
+            if selection == .finder, let target = pendingSelection {
                 let samePackage = opened.id == target.library.id && opened.url.path == target.library.url.path
                 selectedAlbumID = samePackage ? target.albumID : nil
                 selectedArtistID = samePackage ? target.artistID : nil
@@ -318,7 +314,7 @@ extension LibraryStartup {
 }
 
 extension LibraryStartup {
-    private struct ManualSelection {
+    private struct SavedSelection {
         let library: LibraryPackage.Descriptor
         let albumID: UUID
         let artistID: UUID?
@@ -360,14 +356,8 @@ extension LibraryStartup {
                 unconfirmedAlbumID = album.id
                 try await opened.artwork.insert(album, cover: cover)
                 unconfirmedAlbumID = nil
-                artwork?.resetPage()
-                titles.resetPage()
-                selectedAlbumID = album.id
-                selectedArtistID = album.credits.count == 1 ? album.credits.first?.id : nil
-                if !pendingFinderURLs.isEmpty {
-                    pendingManualSelection = .init(library: entry.library, albumID: album.id,
-                                                   artistID: selectedArtistID)
-                }
+                let artist = album.credits.count == 1 ? album.credits.first?.id : nil
+                updateSelection(album.id, artist: artist, in: entry.library)
                 manualEntry = nil
                 finishSave(nil)
             } catch {
@@ -375,6 +365,16 @@ extension LibraryStartup {
                 if retryable { unconfirmedAlbumID = nil }
                 finishSave(retryable ? "Could not add the album to the library." : uncertain)
             }
+        }
+    }
+
+    func updateSelection(_ id: UUID?, artist: UUID?, in library: LibraryPackage.Descriptor) {
+        artwork?.resetPage()
+        albumPage.resetPage(keepingRatings: selectedAlbumID == id)
+        selectedAlbumID = id
+        selectedArtistID = id == nil ? nil : artist
+        if isSaving, let id, !pendingFinderURLs.isEmpty {
+            pendingSelection = .init(library: library, albumID: id, artistID: artist)
         }
     }
 
@@ -386,7 +386,7 @@ extension LibraryStartup {
         } catch { return false }
     }
 
-    /// Register before the input handler returns. Both editors report errors inline, not via a rating alert.
+    /// Register before the input handler returns. Editors report errors inline.
     func saveEditorChange(
         _ save: @escaping @MainActor (Task<LibraryPackage.Session, Error>) async -> Bool
     ) -> Task<Bool, Never>? {

@@ -94,26 +94,36 @@ final class TitleEdit: Identifiable {
 
 @MainActor
 @Observable
-final class TitleEditing {
-    private(set) var page = UUID()
+final class AlbumPage {
+    private(set) var id = UUID()
+    private(set) var ratingID = UUID()
     fileprivate var edit: TitleEdit?
+    var removal: AlbumRemoval? {
+        didSet { oldValue?.discard() }
+    }
 
-    func resetPage() {
-        page = UUID()
+    var isEditing: Bool { edit != nil || removal != nil }
+    var failedSave: Bool { edit?.failedSave == true || removal?.failedSave == true }
+
+    /// Switching the presenting artist changes the page, but not the album's rating scope.
+    func resetPage(keepingRatings: Bool = false) {
+        id = UUID()
+        if !keepingRatings { ratingID = id }
         edit = nil
+        removal = nil
     }
 }
 
 extension LibraryStartup {
-    var titleEdit: TitleEdit? { titles.edit }
-    var pageID: UUID { titles.page }
+    var titleEdit: TitleEdit? { albumPage.edit }
+    var pageID: UUID { albumPage.id }
 
     @discardableResult
     func beginTitleEdit(on album: StoredAlbum, page: UUID, track: StoredAlbum.Track?) -> TitleEdit? {
         guard case .ready = phase, artwork != nil, canChangeLibrary, page == pageID,
               selectedAlbumID == album.id, let edit = TitleEdit(album: album, page: page, track: track)
         else { return nil }
-        titles.edit = edit
+        albumPage.edit = edit
         return edit
     }
 
@@ -124,8 +134,8 @@ extension LibraryStartup {
 
     func endTitleEdit(_ edit: TitleEdit) {
         guard titleEdit === edit, !isSaving else { return }
-        titles.edit = nil
-        if edit.error != nil { titles.resetPage() }
+        albumPage.edit = nil
+        if edit.error != nil { albumPage.resetPage() }
         processFinderRequests()
     }
 
@@ -133,9 +143,9 @@ extension LibraryStartup {
     func submitTitle(_ edit: TitleEdit) -> Task<Bool, Never>? {
         guard titleEdit === edit, case .ready = phase, isIdle,
               pageID == edit.page, selectedAlbumID == edit.album.id, edit.admit() else { return nil }
-        return saveEditorChange { [titles] session in
+        return saveEditorChange { [albumPage] session in
             let committed = await edit.save(in: session)
-            if committed { titles.resetPage() }
+            if committed { albumPage.resetPage() }
             return committed
         }
     }
