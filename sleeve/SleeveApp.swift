@@ -32,15 +32,7 @@ struct SleeveApp: App {
         }
         .defaultSize(width: isAlbumDemo ? 1240 : 900, height: isAlbumDemo ? 820 : 600)
         .windowResizability(.contentMinSize)
-        .commands {
-            CommandGroup(after: .newItem) {
-                if case .ready = startup.phase {
-                    Button("Change Library…", action: startup.chooseAnother)
-                        .keyboardShortcut("o")
-                        .disabled(!startup.canChangeLibrary)
-                }
-            }
-        }
+        .commands { LibraryCommands() }
     }
 
     private var library: some View {
@@ -70,6 +62,28 @@ struct SleeveApp: App {
     private var minimumHeight: CGFloat {
         if case .ready = startup.phase, startup.selectedAlbumID != nil { return 480 }
         return 320
+    }
+}
+
+extension FocusedValues {
+    @Entry var libraryCommand: LibraryCommand?
+}
+
+struct LibraryCommand {
+    let title: String
+    let isEnabled: Bool
+    let perform: @MainActor () -> Void
+}
+
+private struct LibraryCommands: Commands {
+    @FocusedValue(\.libraryCommand) private var command
+
+    var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button(command?.title ?? "Change Library…") { command?.perform() }
+                .keyboardShortcut("o")
+                .disabled(command?.isEnabled != true)
+        }
     }
 }
 

@@ -13,7 +13,6 @@ struct LibraryWorkspace: View {
     }
 
     @State private var page: Page = .loading(nil)
-    @State private var artistFilter = ""
     #if DEBUG
         @State private var fixture: ArtworkFixture?
     #endif
@@ -60,8 +59,9 @@ struct LibraryWorkspace: View {
                         .task(id: startup.pageID) { await load(from: source) }
                 }
             case let .artists(artists, actions):
+                @Bindable var startup = startup
                 ArtistsView(
-                    artists: artists, filter: $artistFilter,
+                    artists: artists, filter: $startup.artistFilter,
                     addAlbum: { startup.beginManualEntry(in: library) },
                     openAlbum: { startup.selectAlbum($0.albumID, in: library, artistID: $0.artistID) }
                 )

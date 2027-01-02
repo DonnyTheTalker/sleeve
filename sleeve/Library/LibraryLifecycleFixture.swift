@@ -6,6 +6,9 @@
         let newLibraryDirectory: URL?
         let bookmarks: LibraryBookmarks
         private let seedPackage: URL?
+        private let menuPackage: URL?
+
+        var menuLibraryDirectory: URL? { menuPackage?.deletingLastPathComponent() }
 
         init?(mode: String?, session: String?) {
             guard mode == "lifecycle" || mode == "lifecycle-reopen",
@@ -34,12 +37,23 @@
                 }
             }
 
+            if mode == "lifecycle", ProcessInfo.processInfo.environment["SLEEVE_UI_TEST_MENU_LIBRARY"] == "1" {
+                let folder = root.appending(component: "Second", directoryHint: .isDirectory)
+                guard mkdir(folder.path, 0o700) == 0 else { return nil }
+                menuPackage = folder.appending(component: "sleeve.library", directoryHint: .isDirectory)
+            } else {
+                menuPackage = nil
+            }
+
             var store = LibraryBookmarks(file: file, musicDirectory: root.appending(component: "Music"))
             // A real security-scoped bookmark can follow a package moved outside the fixture.
             let resolve = store.resolve
-            store.resolve = { data in
+            store.resolve = { [menuPackage] data in
                 let resolved = try resolve(data)
-                guard resolved.url.path == package.path else { throw CocoaError(.fileReadNoPermission) }
+                if resolved.url.path == package.path { return resolved }
+                guard let menuPackage, resolved.url.path == menuPackage.path,
+                      resolved.url.resolvingSymlinksInPath().path == menuPackage.path
+                else { throw CocoaError(.fileReadNoPermission) }
                 return resolved
             }
             bookmarks = store
@@ -77,7 +91,7 @@
         }
 
         func seedIfRequested(_ library: LibraryPackage.Descriptor) async throws {
-            guard let seedPackage else { return }
+            guard let seedPackage, library.url != menuPackage else { return }
             guard library.url == seedPackage,
                   library.url.resolvingSymlinksInPath().path == seedPackage.path
             else {
