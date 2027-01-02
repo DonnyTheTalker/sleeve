@@ -2,13 +2,19 @@ import SwiftUI
 
 @MainActor
 struct ManualAlbumView: View {
+    struct Submission {
+        let album: StoredAlbum
+        let cover: ArtworkOriginal?
+    }
+
     let artists: [LibraryArtist]
     let isSaving: Bool
     var readPaste: () -> String = { "" }
     let cancel: () -> Void
-    let submit: (StoredAlbum) -> Void
+    let submit: (Submission) -> Void
 
     @State private var draft = ManualAlbumDraft()
+    @State private var cover = ArtworkDraft()
     @State private var creatingArtist = false
     @State private var artistName = ""
     @State private var choosingArtist = false
@@ -19,7 +25,8 @@ struct ManualAlbumView: View {
     @FocusState private var focus: ManualFocus?
 
     private var showingDialog: Bool {
-        choosingArtist || removingDisc != nil || confirmingDiscard || confirmingDuplicate || pasting != nil
+        choosingArtist || removingDisc != nil || confirmingDiscard || confirmingDuplicate ||
+            pasting != nil || cover.choosing
     }
 
     var body: some View {
@@ -49,12 +56,16 @@ struct ManualAlbumView: View {
         .background(Color(red: 0.12, green: 0.12, blue: 0.13))
         .disabled(isSaving)
         .onAppear { focus = .title }
+        .onDisappear { cover.cancelImport() }
+        .onChange(of: cover.error) {
+            if let error = cover.error { AccessibilityNotification.Announcement(error).post() }
+        }
         .alert("Discard changes?", isPresented: $confirmingDiscard) {
             Button("Keep Editing", role: .cancel) {}
                 .keyboardShortcut(.defaultAction)
             Button("Discard", role: .destructive, action: cancel)
         } message: {
-            Text("This album and any new artists will not be added to your library.")
+            Text("Unsaved changes to this album will be lost.")
         }
         .alert("Add as a separate album?", isPresented: $confirmingDuplicate) {
             Button("Cancel", role: .cancel) {}
@@ -150,8 +161,8 @@ struct ManualAlbumView: View {
             : AnyLayout(VStackLayout(spacing: 20))
         let coverSize: CGFloat = stacked ? (compact ? 56 : 122) : 182
         return layout {
-            AlbumCover(image: nil)
-                .frame(width: coverSize, height: coverSize)
+            ManualCoverField(draft: cover, side: coverSize)
+                .disabled(showingDialog && !cover.choosing)
             VStack(alignment: .leading, spacing: stacked ? 16 : 20) {
                 albumFields(compact: compact)
                 if !stacked { Divider() }
@@ -196,16 +207,20 @@ struct ManualAlbumView: View {
         let issue = creatingArtist ? "Create or cancel the new artist." : draft.validationError
         let shortcuts = !creatingArtist && !showingDialog
         return layout {
-            Text(isSaving ? "Saving album…" : issue ?? "")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                if let error = cover.error, !isSaving {
+                    Text(error).foregroundStyle(.orange).accessibilityIdentifier("manual.artworkError")
+                }
+                Text(isSaving ? "Saving album…" : issue ?? "").foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 Button("Cancel", action: requestCancel)
                     .keyboardShortcut(shortcuts ? .cancelAction : nil)
                     .accessibilityIdentifier("manual.cancel")
                 ManualSaveButton(action: requestSave)
-                    .disabled(issue != nil || showingDialog)
+                    .disabled(issue != nil || showingDialog || cover.busy)
             }
             .controlSize(.large)
             .fixedSize()
@@ -225,7 +240,7 @@ struct ManualAlbumView: View {
     }
 
     private func pasteEditor(_ request: ManualPasteRequest) -> some View {
-        ManualPasteView(request: request, album: draft) {
+        ManualPasteView(request: request, album: draft, cover: cover.preview) {
             request.cancel(current: &pasting, focus: &focus)
         } apply: { preview, mode in
             guard pasting?.id == request.id, draft.apply(preview, to: request.disc.id, mode: mode),
@@ -234,18 +249,21 @@ struct ManualAlbumView: View {
             focus = disc.tracks.suffix(preview.rows.count).first.map { .track($0.id) }
         }
     }
+}
 
-    private func requestCancel() {
+private extension ManualAlbumView {
+    func requestCancel() {
         guard !isSaving, !showingDialog else { return }
-        if draft.hasChanges || !artistName.isEmpty {
+        cover.cancelImport()
+        if draft.hasChanges || !artistName.isEmpty || cover.replacement != nil {
             confirmingDiscard = true
         } else {
             cancel()
         }
     }
 
-    private func requestSave() {
-        guard !isSaving, !showingDialog, !creatingArtist, draft.validationError == nil else { return }
+    func requestSave() {
+        guard !isSaving, !showingDialog, !cover.busy, !creatingArtist, draft.validationError == nil else { return }
         if draft.isDuplicate(in: artists) {
             confirmingDuplicate = true
         } else {
@@ -253,9 +271,10 @@ struct ManualAlbumView: View {
         }
     }
 
-    private func save() {
-        guard !isSaving, !creatingArtist, pasting == nil, let album = try? draft.makeAlbum() else { return }
-        submit(album)
+    func save() {
+        guard !isSaving, !creatingArtist, !cover.busy, pasting == nil, let album = try? draft.makeAlbum()
+        else { return }
+        submit(Submission(album: album, cover: cover.replacement))
     }
 }
 

@@ -59,6 +59,7 @@ struct AlbumScoreView: View {
     let image: Image?
     let narrow: Bool
     let compact: Bool
+    let saved: DisplayedArtwork?
 
     @FocusState private var focusedScore: String?
 
@@ -86,18 +87,26 @@ struct AlbumScoreView: View {
     }
 
     private var artwork: some View {
-        AlbumCover(image: image)
-            .shadow(color: .black.opacity(0.22), radius: 10, y: 6)
+        Group {
+            if let saved { saved.cover } else { AlbumCover(image: image) }
+        }
+        .shadow(color: .black.opacity(0.22), radius: 10, y: 6)
     }
 
     private var caption: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(model.album.title)
-                .font(.system(size: compact ? 22 : 31, weight: .bold))
-                .lineLimit(3)
-                .minimumScaleFactor(0.83)
-                .accessibilityAddTraits(.isHeader)
-                .help(model.album.title)
+            HStack(alignment: .top, spacing: 6) {
+                Text(model.album.title)
+                    .font(.system(size: compact ? 22 : 31, weight: .bold))
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.83)
+                    .accessibilityAddTraits(.isHeader)
+                    .help(model.album.title)
+                if let saved {
+                    Spacer(minLength: 0)
+                    saved.menu
+                }
+            }
             if let year = model.album.year {
                 Text(String(year))
                     .font(.system(size: 14))

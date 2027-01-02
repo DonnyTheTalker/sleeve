@@ -34,7 +34,7 @@ final class AlbumStoreTests {
         try await queue.write { try $0.execute(sql: "DELETE FROM track") }
         let summaries = try await store.summaries()
         let expected = [solo, joint].sorted { $0.id.uuidString < $1.id.uuidString }.map {
-            AlbumStore.Summary(id: $0.id, title: $0.title, year: $0.year, credits: $0.credits,
+            AlbumStore.Summary(id: $0.id, editionID: $0.edition.id, title: $0.title, year: $0.year, credits: $0.credits,
                                score: nil, ratedCount: 0, trackCount: 0)
         }
         #expect(summaries == expected)
@@ -115,8 +115,8 @@ final class AlbumStoreTests {
         let date = Date(timeIntervalSince1970: 100)
 
         func summary(_ score: Score?, rated: Int) -> AlbumStore.Summary {
-            AlbumStore.Summary(id: album.id, title: album.title, year: nil, credits: album.credits,
-                               score: score, ratedCount: rated, trackCount: 1)
+            AlbumStore.Summary(id: album.id, editionID: edition.id, title: album.title, year: nil,
+                               credits: album.credits, score: score, ratedCount: rated, trackCount: 1)
         }
 
         #expect(try await store.summaries() == [summary(nil, rated: 0)])
@@ -147,9 +147,11 @@ final class AlbumStoreTests {
 
         let saved = try await store.summaries()
         #expect(saved.count == 2)
-        #expect(saved.contains(AlbumStore.Summary(id: solo.id, title: solo.title, year: solo.year,
+        #expect(saved.contains(AlbumStore.Summary(id: solo.id, editionID: solo.edition.id,
+                                                  title: solo.title, year: solo.year,
                                                   credits: solo.credits, score: nil, ratedCount: 1, trackCount: 1)))
-        #expect(saved.contains(AlbumStore.Summary(id: joint.id, title: joint.title, year: joint.year,
+        #expect(saved.contains(AlbumStore.Summary(id: joint.id, editionID: joint.edition.id,
+                                                  title: joint.title, year: joint.year,
                                                   credits: joint.credits, score: nil, ratedCount: 2, trackCount: 3)))
 
         try await ratings.setRecordingScore(.tierS, recordingID: shared.id, albumID: joint.id, at: date)
@@ -277,7 +279,8 @@ extension AlbumStoreTests {
         let original = album(credits: [first], tracks: [opening, repeatTrack])
         try await store.insert(original)
 
-        let summary = AlbumStore.Summary(id: original.id, title: original.title, year: original.year, credits: [first],
+        let summary = AlbumStore.Summary(id: original.id, editionID: original.edition.id,
+                                         title: original.title, year: original.year, credits: [first],
                                          score: nil, ratedCount: 0, trackCount: 2)
         let lead = LibraryArtist(id: first.id, name: first.name, albums: [summary])
         let guest = LibraryArtist(id: second.id, name: second.name, albums: [summary])

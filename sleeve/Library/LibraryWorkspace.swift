@@ -14,6 +14,26 @@ struct LibraryWorkspace: View {
 
     @State private var page: Page = .loading
     @State private var artistFilter = ""
+    #if DEBUG
+        @State private var fixture: ArtworkFixture?
+    #endif
+
+    init(startup: LibraryStartup, library: LibraryPackage.Descriptor) {
+        self.startup = startup
+        self.library = library
+        #if DEBUG
+            _fixture = State(initialValue: startup.lifecycle.map {
+                ArtworkFixture($0, names: ProcessInfo.processInfo.environment["SLEEVE_UI_TEST_ARTWORK"])
+            })
+        #endif
+    }
+
+    private var editor: Binding<ArtworkEdit?> {
+        let current = startup.artworkEdit
+        return Binding(get: { startup.artworkEdit }, set: { value in
+            if value == nil, let current { startup.endArtworkEdit(current) }
+        })
+    }
 
     var body: some View {
         ZStack {
@@ -29,13 +49,13 @@ struct LibraryWorkspace: View {
                 ArtistsView(
                     artists: artists, filter: $artistFilter,
                     addAlbum: { startup.beginManualEntry(in: library) },
-                    openAlbum: { select($0) }
+                    openAlbum: { startup.selectAlbum($0.albumID, in: library, artistID: $0.artistID) }
                 )
                 .manualAlbumSheet(for: startup.manualEntry) { entry in
                     ManualAlbumSheet(startup: startup, entry: entry)
                 }
             case let .album(model):
-                AlbumWorkspaceView(model: model, cover: { _ in nil }, portrait: nil)
+                AlbumWorkspaceView(model: model, cover: { _ in nil }, portrait: nil, artistID: startup.selectedArtistID)
                     .toolbar {
                         ToolbarItem(placement: .navigation) {
                             Button("Artists", systemImage: "chevron.left") { select(nil) }
@@ -57,7 +77,17 @@ struct LibraryWorkspace: View {
             }
         }
         .onChange(of: startup.selectedAlbumID) { page = .loading }
+        .onChange(of: startup.needsArtistReload) {
+            if startup.needsArtistReload { page = .loading }
+        }
+        .sheet(item: editor) { edit in
+            ArtworkEditor(edit: edit) { _, change in
+                startup.submitArtwork(change, from: edit)
+            }
+        }
+        .environment(\.artworkLibrary, ArtworkLibrary(startup: startup, library: library))
         #if DEBUG
+            .environment(\.artworkFixture, fixture)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("library.\(library.id.uuidString)", isEnabled: startup.lifecycle != nil)
         #endif
@@ -70,15 +100,15 @@ struct LibraryWorkspace: View {
     private func load() async {
         let id = startup.selectedAlbumID
         do {
-            let albums = try await startup.albumStore(for: library)
             let next: Page
             if let id {
+                let albums = try await startup.albumStore(for: library)
                 guard let album = try await albums.album(id: id) else { throw AlbumStore.StoreError.incompleteAlbum }
                 let saves = startup.ratingSaves(for: id, in: library)
                 next = .album(AlbumWorkspaceModel(albums: [album], ratings: RatingStore(writer: albums.writer),
                                                   saves: saves))
             } else {
-                next = try await .artists(Self.loadArtists(from: albums))
+                next = try await .artists(startup.artists(in: library))
             }
             guard !Task.isCancelled, startup.phase == .ready(library) else { return }
             page = next
@@ -86,6 +116,19 @@ struct LibraryWorkspace: View {
             guard !Task.isCancelled, startup.phase == .ready(library) else { return }
             page = .failed
         }
+    }
+}
+
+extension LibraryStartup {
+    func artists(in library: LibraryPackage.Descriptor) async throws -> [LibraryArtist] {
+        let store = try await albumStore(for: library)
+        let session = artwork?.id
+        let refreshing = needsArtistReload
+        let artists = try await Self.loadArtists(from: store)
+        guard !Task.isCancelled, phase == .ready(library), artwork?.id == session,
+              refreshing == needsArtistReload else { throw CancellationError() }
+        if refreshing { didReloadArtists() }
+        return artists
     }
 
     private nonisolated static func loadArtists(from store: AlbumStore) async throws -> [LibraryArtist] {
@@ -149,7 +192,7 @@ private struct ManualAlbumSheet: View {
             ManualAlbumView(
                 artists: artists, isSaving: startup.isSaving, readPaste: pasteReader,
                 cancel: { startup.cancelManualEntry(entry) },
-                submit: { startup.submitManualAlbum($0, from: entry) }
+                submit: { startup.submitManualAlbum($0.album, cover: $0.cover, from: entry) }
             )
             #if DEBUG
             .accessibilityElement(children: .contain)

@@ -2,10 +2,15 @@ import SwiftUI
 
 @MainActor
 struct ArtistsView: View {
+    struct Selection {
+        let albumID: UUID
+        let artistID: UUID
+    }
+
     private let artists: [LibraryArtist]
     private let filter: Binding<String>?
     private let addAlbum: (() -> Void)?
-    private let openAlbum: (UUID) -> Void
+    private let openAlbum: (Selection) -> Void
     @State private var localFilter = ""
 
     init() {
@@ -17,7 +22,7 @@ struct ArtistsView: View {
 
     init(
         artists: [LibraryArtist], filter: Binding<String>,
-        addAlbum: @escaping () -> Void, openAlbum: @escaping (UUID) -> Void
+        addAlbum: @escaping () -> Void, openAlbum: @escaping (Selection) -> Void
     ) {
         self.artists = artists
         self.filter = filter
@@ -78,7 +83,7 @@ struct ArtistsView: View {
                     let column = GridItem(.adaptive(minimum: 298, maximum: 420), spacing: 20)
                     LazyVGrid(columns: [column], alignment: .leading, spacing: 20) {
                         ForEach(matches) { artist in
-                            ArtistTile(artist: artist, openAlbum: openAlbum)
+                            ArtistTile(artist: artist) { openAlbum(Selection(albumID: $0, artistID: artist.id)) }
                         }
                     }
                     .padding(20)

@@ -47,7 +47,7 @@ struct ManualArtistCredits: View {
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Artist \(index + 1)")
             if !stacked {
-                initials(artist.name)
+                portrait(artist)
             }
             Text(artist.name)
                 .font(.system(size: 15, weight: .medium))
@@ -64,16 +64,15 @@ struct ManualArtistCredits: View {
         .overlay { shape.strokeBorder(.white.opacity(0.17)).allowsHitTesting(false) }
     }
 
-    private func initials(_ name: String) -> some View {
-        let words = name.split(maxSplits: 2, whereSeparator: \.isWhitespace)
-        return Text(String(words.prefix(2).compactMap(\.first)).uppercased())
-            .font(.system(size: 12, weight: .black))
-            .lineLimit(1)
-            .minimumScaleFactor(0.5)
-            .padding(.horizontal, 3)
-            .frame(width: 32, height: 24)
-            .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 3))
-            .accessibilityHidden(true)
+    private func portrait(_ artist: StoredAlbum.Artist) -> some View {
+        let saved = artists.contains { $0.id == artist.id }
+        return ArtworkDisplay(
+            owner: saved ? .portrait(artist: artist.id) : nil, name: artist.name, longestEdge: 64
+        ) { artwork in
+            ArtistPortrait(name: artist.name, image: artwork?.image, ratio: 4 / 3, compact: true)
+        }
+        .frame(width: 32, height: 24)
+        .clipShape(RoundedRectangle(cornerRadius: 3))
     }
 
     private var actions: some View {

@@ -168,7 +168,8 @@ struct ManualAlbumDraftTests {
         let lead = draft.credits[0]
         let guest = StoredAlbum.Artist(id: UUID(), name: lead.name)
         let other = StoredAlbum.Artist(id: UUID(), name: lead.name)
-        let saved = AlbumStore.Summary(id: UUID(), title: "  SiGnAls\n", year: 2005, credits: [other, lead],
+        let saved = AlbumStore.Summary(id: UUID(), editionID: UUID(), title: "  SiGnAls\n",
+                                       year: 2005, credits: [other, lead],
                                        score: nil, ratedCount: 0, trackCount: 1)
         let artists = LibraryArtist.grouped([saved], including: [(guest, saved.id)])
         draft.title = " signals  "

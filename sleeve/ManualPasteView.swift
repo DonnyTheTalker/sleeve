@@ -70,6 +70,7 @@ struct ManualPasteView: View {
 
     let request: ManualPasteRequest
     let album: ManualAlbumDraft
+    let cover: ArtworkPreview?
     let cancel: () -> Void
     let apply: (TrackPaste, TrackPaste.Mode) -> Void
 
@@ -80,11 +81,12 @@ struct ManualPasteView: View {
     @State private var mode = TrackPaste.Mode.append
 
     init(
-        request: ManualPasteRequest, album: ManualAlbumDraft,
+        request: ManualPasteRequest, album: ManualAlbumDraft, cover: ArtworkPreview?,
         cancel: @escaping () -> Void, apply: @escaping (TrackPaste, TrackPaste.Mode) -> Void
     ) {
         self.request = request
         self.album = album
+        self.cover = cover
         self.cancel = cancel
         self.apply = apply
         _preview = State(initialValue: ManualPastePreview(request.source))
@@ -156,11 +158,10 @@ struct ManualPasteView: View {
         HStack(spacing: 12) {
             if !narrow {
                 let info = album.credits.map(\.name) + [album.year]
-                AlbumCover(image: nil).frame(width: 50, height: 50)
+                AlbumCover(image: cover?.image).frame(width: 50, height: 50).artworkLabel("paste.cover", preview: cover)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(album.title).font(.system(size: 16, weight: .bold))
-                    Text(info.filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
-                        .foregroundStyle(.secondary)
+                    Text(info.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")).foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
                 Spacer(minLength: 0)
