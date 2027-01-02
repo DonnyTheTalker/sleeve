@@ -143,7 +143,7 @@ private struct ArtistAlbumRow: View {
         if let score = album.score {
             Text(score.rawValue)
                 .font(.system(size: 17, weight: .heavy))
-                .foregroundStyle(tint(for: score))
+                .foregroundStyle(TrackBand.artistText(score))
         } else {
             ZStack {
                 Circle().strokeBorder(.white.opacity(0.35), lineWidth: 2)
@@ -158,16 +158,6 @@ private struct ArtistAlbumRow: View {
                 }
             }
             .frame(width: 19, height: 19)
-        }
-    }
-
-    private func tint(for score: Score) -> Color {
-        switch score {
-        case .tierS: Color(red: 1.00, green: 0.33, blue: 0.25)
-        case .tierA: Color(red: 1.00, green: 0.73, blue: 0.22)
-        case .tierB: Color(red: 0.45, green: 0.87, blue: 0.65)
-        case .tierC: Color(red: 0.45, green: 0.70, blue: 1.00)
-        case .tierD: Color(red: 0.77, green: 0.63, blue: 1.00)
         }
     }
 }
