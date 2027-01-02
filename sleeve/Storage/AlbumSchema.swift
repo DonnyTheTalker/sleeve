@@ -7,10 +7,13 @@ enum AlbumSchema {
 
     private static let id = "length(id) = 16"
     private static let title = "length(trim(title, \(whitespace))) > 0"
+    private static let localTitle = "(local_title IS NULL OR length(trim(local_title, \(whitespace))) > 0)"
     private static let artist = "\(id) AND length(trim(name, \(whitespace))) > 0"
-    private static let album = "\(id) AND \(title) AND (year IS NULL OR year BETWEEN 1 AND 9999)"
+    private static let album = "\(id) AND \(title) AND \(localTitle) AND (year IS NULL OR year BETWEEN 1 AND 9999)"
     private static let edition = "\(id) AND (title IS NULL OR \(title))"
-    private static let recording = "\(id) AND \(title) AND (duration_seconds IS NULL OR duration_seconds >= 0)"
+    private static let recording = """
+    \(id) AND \(title) AND \(localTitle) AND (duration_seconds IS NULL OR duration_seconds >= 0)
+    """
     private static let credit = "position >= 1"
     private static let track = "disc >= 1 AND position >= 1"
 
@@ -41,6 +44,7 @@ enum AlbumSchema {
     CREATE TABLE album (
         id BLOB PRIMARY KEY,
         title TEXT NOT NULL,
+        local_title TEXT,
         year INTEGER,
         CHECK (\(album))
     ) STRICT, WITHOUT ROWID
@@ -59,6 +63,7 @@ enum AlbumSchema {
     CREATE TABLE recording (
         id BLOB PRIMARY KEY,
         title TEXT NOT NULL,
+        local_title TEXT,
         duration_seconds INTEGER,
         CHECK (\(recording))
     ) STRICT, WITHOUT ROWID

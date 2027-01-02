@@ -26,8 +26,17 @@ struct StoredAlbum: Equatable, Sendable {
 
     struct Recording: Equatable, Sendable {
         let id: UUID
+        let originalTitle: String
         let title: String
         let durationSeconds: Int?
         let credits: [Artist]
+
+        init(id: UUID, title: String, durationSeconds: Int?, credits: [Artist], localTitle: String? = nil) {
+            self.id = id
+            originalTitle = title
+            self.title = localTitle ?? title
+            self.durationSeconds = durationSeconds
+            self.credits = credits
+        }
     }
 }

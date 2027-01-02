@@ -42,21 +42,24 @@ final class AlbumSchemaTests {
         try await queue.write { database in
             try database.execute(sql: """
             INSERT INTO artist VALUES (zeroblob(16), 'Artist');
-            INSERT INTO album VALUES (zeroblob(16), 'Album', NULL);
+            INSERT INTO album (id, title) VALUES (zeroblob(16), 'Album');
             INSERT INTO rating_session (id, album_id) VALUES (randomblob(16), zeroblob(16));
             INSERT INTO edition VALUES (zeroblob(16), zeroblob(16), NULL);
-            INSERT INTO recording VALUES (zeroblob(16), 'Title', NULL), (randomblob(16), 'Title', 0);
+            INSERT INTO recording (id, title, duration_seconds)
+            VALUES (zeroblob(16), 'Title', NULL), (randomblob(16), 'Title', 0);
             INSERT INTO album_credit VALUES (zeroblob(16), 1, zeroblob(16));
             INSERT INTO recording_credit VALUES (zeroblob(16), 1, zeroblob(16));
             INSERT INTO track VALUES (zeroblob(16), 1, 1, zeroblob(16)), (zeroblob(16), 2, 1, zeroblob(16));
             """)
 
             let violations = ["INSERT INTO artist VALUES (randomblob(15), 'Artist')",
-                              "INSERT INTO album VALUES ('1234567890123456', 'Album', 2000)",
-                              "INSERT INTO recording VALUES (zeroblob(16), 'Duplicate ID', 1)",
+                              "INSERT INTO album (id, title, year) VALUES ('1234567890123456', 'Album', 2000)",
+                              "INSERT INTO recording (id, title) VALUES (zeroblob(16), 'Duplicate ID')",
                               "UPDATE artist SET name = '  '",
                               "UPDATE album SET title = char(9, 10)",
                               "UPDATE recording SET title = ''",
+                              "UPDATE album SET local_title = char(9, 10, 160)",
+                              "UPDATE recording SET local_title = char(0x200B, 0x3000)",
                               "UPDATE edition SET title = char(160)",
                               "UPDATE album SET year = 0",
                               "UPDATE album SET year = 10000",

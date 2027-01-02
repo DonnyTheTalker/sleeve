@@ -10,7 +10,9 @@ struct ArtworkMenu: View {
     let owner: ArtworkStore.Owner
     var jointArtist: String?
     var retry: (() -> Void)?
+    var hasSelection = true
     let edit: () -> Void
+    @Environment(\.titleActions) private var titles
 
     var menuLabel: String {
         guard owner.isPortrait else { return "Album actions" }
@@ -23,11 +25,20 @@ struct ArtworkMenu: View {
     }
 
     var body: some View {
+        let rename = renameAction(for: titles)
         if let retry {
             ArtworkReadWarning(title: failureTitle, retry: retry)
-        } else {
-            menu
         }
+        if retry == nil || rename != nil {
+            menu(rename: rename)
+                .disabled(!hasSelection && rename == nil)
+        }
+    }
+
+    func renameAction(for titles: TitleActions?) -> (() -> Void)? {
+        guard case let .cover(edition, album) = owner, let titles,
+              titles.album.id == album, titles.album.edition.id == edition else { return nil }
+        return { titles.open(track: nil) }
     }
 
     var failureTitle: String {
@@ -35,10 +46,14 @@ struct ArtworkMenu: View {
         return jointArtist.map { "Could not load the photo for \($0)" } ?? "Could not load the artist photo"
     }
 
-    private var menu: some View {
+    private func menu(rename: (() -> Void)?) -> some View {
         Menu {
+            if let rename {
+                Button("Rename Album…", systemImage: "pencil", action: rename)
+            }
             Button(actionTitle, systemImage: "photo", action: edit)
                 .accessibilityLabel(actionTitle)
+                .disabled(!hasSelection)
         } label: {
             Image(systemName: "ellipsis").frame(width: 28, height: 28)
         }

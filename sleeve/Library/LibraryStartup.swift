@@ -15,6 +15,7 @@ final class LibraryStartup {
     private(set) var phase: Phase = .busy
     private(set) var selectedAlbumID: UUID?
     private(set) var selectedArtistID: UUID?
+    let titles = TitleEditing()
     private(set) var manualEntry: ManualEntry?
     private let bookmarks: LibraryBookmarks?
     #if DEBUG
@@ -39,7 +40,7 @@ final class LibraryStartup {
     var needsArtistReload: Bool { manualEntry == nil && unconfirmedAlbumID != nil }
     var isTerminating: Bool { terminationReply != nil }
     var isIdle: Bool { !isSaving && saveFailure == nil && !isTerminating }
-    var canChangeLibrary: Bool { isIdle && manualEntry == nil && artworkEdit == nil }
+    var canChangeLibrary: Bool { isIdle && manualEntry == nil && artworkEdit == nil && titleEdit == nil }
 
     init() {
         #if DEBUG
@@ -101,6 +102,7 @@ final class LibraryStartup {
         try await task.value
         artwork?.resetPage()
         artwork = nil
+        titles.resetPage()
         manualEntry = nil
         unconfirmedAlbumID = nil
         self.session = nil
@@ -108,7 +110,10 @@ final class LibraryStartup {
 
     func selectAlbum(_ id: UUID?, in library: LibraryPackage.Descriptor, artistID: UUID? = nil) {
         guard phase == .ready(library), canChangeLibrary else { return }
-        if selectedAlbumID != id || selectedArtistID != artistID { artwork?.resetPage() }
+        if selectedAlbumID != id || selectedArtistID != artistID {
+            titles.resetPage()
+            artwork?.resetPage()
+        }
         selectedAlbumID = id
         selectedArtistID = id == nil ? nil : artistID
     }
@@ -118,7 +123,7 @@ final class LibraryStartup {
         let sessionID = artwork?.id
         return AlbumWorkspaceModel.SaveScope(begin: { [self] in
             guard phase == .ready(library), selectedAlbumID == albumID, terminationReply == nil,
-                  artwork?.id == sessionID, artworkEdit == nil else { return false }
+                  artwork?.id == sessionID, artworkEdit == nil, titleEdit == nil else { return false }
             pendingSaves += 1
             return true
         }, end: finishSave)
@@ -134,7 +139,7 @@ final class LibraryStartup {
 
     private func closeAndReply() {
         // Acknowledging a failure before the task runs must not approve a pending Quit.
-        let failed = saveFailure != nil || artwork?.failed == true
+        let failed = saveFailure != nil || artwork?.failed == true || titleEdit?.failedSave == true
         Task {
             if !failed {
                 do {
@@ -198,7 +203,7 @@ extension LibraryStartup {
         processFinderRequests()
     }
 
-    private func processFinderRequests() {
+    func processFinderRequests() {
         guard !pendingFinderURLs.isEmpty, canChangeLibrary, !didStart || phase != .busy else { return }
         didStart = true
         finish(phase)
@@ -356,6 +361,7 @@ extension LibraryStartup {
                 try await opened.artwork.insert(album, cover: cover)
                 unconfirmedAlbumID = nil
                 artwork?.resetPage()
+                titles.resetPage()
                 selectedAlbumID = album.id
                 selectedArtistID = album.credits.count == 1 ? album.credits.first?.id : nil
                 if !pendingFinderURLs.isEmpty {
@@ -380,20 +386,15 @@ extension LibraryStartup {
         } catch { return false }
     }
 
-    func endArtworkEdit(_ edit: ArtworkEdit) {
-        guard artworkEdit?.id == edit.id, !isSaving else { return }
-        artwork?.dismiss()
-        processFinderRequests()
-    }
-
-    func submitArtwork(_ change: ArtworkChange, from edit: ArtworkEdit) -> Task<Bool, Never>? {
-        guard case .ready = phase, isIdle, let artwork, artwork.admit(edit) else { return nil }
+    /// Register before the input handler returns. Both editors report errors inline, not via a rating alert.
+    func saveEditorChange(
+        _ save: @escaping @MainActor (Task<LibraryPackage.Session, Error>) async -> Bool
+    ) -> Task<Bool, Never>? {
+        guard let session, isIdle, case .ready = phase else { return nil }
         pendingSaves += 1
         return Task {
-            let committed = await artwork.save(change, from: edit)
-            // The editor reports failure inline. It must not also trigger the rating alert.
-            finishSave(nil)
-            return committed
+            defer { finishSave(nil) }
+            return await save(session)
         }
     }
 }

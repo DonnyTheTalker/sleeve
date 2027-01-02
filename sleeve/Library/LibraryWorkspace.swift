@@ -8,7 +8,7 @@ struct LibraryWorkspace: View {
     private enum Page {
         case loading
         case artists([LibraryArtist])
-        case album(AlbumWorkspaceModel)
+        case album(AlbumWorkspaceModel, UUID)
         case failed
     }
 
@@ -35,6 +35,13 @@ struct LibraryWorkspace: View {
         })
     }
 
+    private var titleEditor: Binding<TitleEdit?> {
+        let current = startup.titleEdit
+        return Binding(get: { startup.titleEdit }, set: { value in
+            if value == nil, let current { startup.endTitleEdit(current) }
+        })
+    }
+
     var body: some View {
         ZStack {
             switch page {
@@ -43,7 +50,7 @@ struct LibraryWorkspace: View {
                     ProgressView("Saving changes")
                 } else {
                     ProgressView("Loading library")
-                        .task { await load() }
+                        .task(id: startup.pageID) { await load() }
                 }
             case let .artists(artists):
                 ArtistsView(
@@ -54,8 +61,9 @@ struct LibraryWorkspace: View {
                 .manualAlbumSheet(for: startup.manualEntry) { entry in
                     ManualAlbumSheet(startup: startup, entry: entry)
                 }
-            case let .album(model):
+            case let .album(model, pageID):
                 AlbumWorkspaceView(model: model, cover: { _ in nil }, portrait: nil, artistID: startup.selectedArtistID)
+                    .environment(\.titleActions, TitleActions(startup: startup, page: pageID, album: model.album))
                     .toolbar {
                         ToolbarItem(placement: .navigation) {
                             Button("Artists", systemImage: "chevron.left") { select(nil) }
@@ -76,9 +84,12 @@ struct LibraryWorkspace: View {
                 }
             }
         }
-        .onChange(of: startup.selectedAlbumID) { page = .loading }
+        .onChange(of: startup.pageID) { page = .loading }
         .onChange(of: startup.needsArtistReload) {
             if startup.needsArtistReload { page = .loading }
+        }
+        .sheet(item: titleEditor) { edit in
+            TitleEditor(edit: edit, startup: startup)
         }
         .sheet(item: editor) { edit in
             ArtworkEditor(edit: edit) { _, change in
@@ -99,21 +110,23 @@ struct LibraryWorkspace: View {
 
     private func load() async {
         let id = startup.selectedAlbumID
+        let pageID = startup.pageID
         do {
             let next: Page
             if let id {
                 let albums = try await startup.albumStore(for: library)
                 guard let album = try await albums.album(id: id) else { throw AlbumStore.StoreError.incompleteAlbum }
                 let saves = startup.ratingSaves(for: id, in: library)
-                next = .album(AlbumWorkspaceModel(albums: [album], ratings: RatingStore(writer: albums.writer),
-                                                  saves: saves))
+                let model = AlbumWorkspaceModel(albums: [album], ratings: RatingStore(writer: albums.writer),
+                                                saves: saves)
+                next = .album(model, pageID)
             } else {
                 next = try await .artists(startup.artists(in: library))
             }
-            guard !Task.isCancelled, startup.phase == .ready(library) else { return }
+            guard !Task.isCancelled, startup.phase == .ready(library), startup.pageID == pageID else { return }
             page = next
         } catch {
-            guard !Task.isCancelled, startup.phase == .ready(library) else { return }
+            guard !Task.isCancelled, startup.phase == .ready(library), startup.pageID == pageID else { return }
             page = .failed
         }
     }

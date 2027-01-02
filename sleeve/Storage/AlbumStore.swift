@@ -94,7 +94,8 @@ struct AlbumStore: Sendable {
 
         // Version 1 has one saved edition per album. Count positions before attaching artist credits.
         let albums = try Row.fetchAll(database, sql: """
-        SELECT album.id, edition.id AS edition_id, album.title, album.year, rating_session.grade,
+        SELECT album.id, edition.id AS edition_id, coalesce(album.local_title, album.title) AS display_title,
+               album.year, rating_session.grade,
                count(recording_grade.grade) AS rated_count, count(track.position) AS track_count
         FROM album
         LEFT JOIN rating_session ON rating_session.album_id = album.id
@@ -102,14 +103,14 @@ struct AlbumStore: Sendable {
         LEFT JOIN track ON track.edition_id = edition.id
         LEFT JOIN recording_grade ON recording_grade.recording_id = track.recording_id
         GROUP BY album.id
-        ORDER BY album.title COLLATE NOCASE, album.year, album.id
+        ORDER BY display_title COLLATE NOCASE, album.year, album.id
         """)
         return try albums.map { row in
             let id: UUID = try row.decode(forColumn: "id")
             guard let artists = credits[id] else { throw StoreError.incompleteAlbum }
             return try Summary(
                 id: id, editionID: row.decode(forColumn: "edition_id"),
-                title: row.decode(forColumn: "title"), year: row.decode(forColumn: "year"),
+                title: row.decode(forColumn: "display_title"), year: row.decode(forColumn: "year"),
                 credits: artists, score: row.decode(forColumn: "grade"),
                 ratedCount: row.decode(forColumn: "rated_count"), trackCount: row.decode(forColumn: "track_count")
             )
@@ -117,40 +118,45 @@ struct AlbumStore: Sendable {
     }
 
     func album(id: UUID) async throws -> StoredAlbum? {
-        try await writer.read { database in
-            let rows = try Row.fetchAll(database, sql: """
-            SELECT album.title, album.year, edition.id AS edition_id, edition.title AS edition_title
-            FROM album LEFT JOIN edition ON edition.album_id = album.id
-            WHERE album.id = ? LIMIT 2
-            """, arguments: [id])
-            guard let row = rows.first else { return nil }
-            guard rows.count == 1, let editionID = try row.decode(UUID?.self, forColumn: "edition_id") else {
-                throw StoreError.incompleteAlbum
-            }
-            let credits = try CreditOwner.album.fetch(for: id, in: database)
-            let tracks = try Self.tracks(for: editionID, in: database)
-            guard !credits.isEmpty, !tracks.isEmpty else { throw StoreError.incompleteAlbum }
-            let edition = try StoredAlbum.Edition(
-                id: editionID, title: row.decode(forColumn: "edition_title"), tracks: tracks
-            )
-            return try StoredAlbum(
-                id: id, title: row.decode(forColumn: "title"), year: row.decode(forColumn: "year"),
-                credits: credits, edition: edition
-            )
+        try await writer.read { try Self.album(id: id, in: $0) }
+    }
+
+    static func album(id: UUID, in database: Database) throws -> StoredAlbum? {
+        let rows = try Row.fetchAll(database, sql: """
+        SELECT coalesce(album.local_title, album.title) AS display_title, album.year,
+               edition.id AS edition_id, edition.title AS edition_title
+        FROM album LEFT JOIN edition ON edition.album_id = album.id
+        WHERE album.id = ? LIMIT 2
+        """, arguments: [id])
+        guard let row = rows.first else { return nil }
+        guard rows.count == 1, let editionID = try row.decode(UUID?.self, forColumn: "edition_id") else {
+            throw StoreError.incompleteAlbum
         }
+        let credits = try CreditOwner.album.fetch(for: id, in: database)
+        let tracks = try Self.tracks(for: editionID, in: database)
+        guard !credits.isEmpty, !tracks.isEmpty else { throw StoreError.incompleteAlbum }
+        let edition = try StoredAlbum.Edition(
+            id: editionID, title: row.decode(forColumn: "edition_title"), tracks: tracks
+        )
+        return try StoredAlbum(
+            id: id, title: row.decode(forColumn: "display_title"), year: row.decode(forColumn: "year"),
+            credits: credits, edition: edition
+        )
     }
 
     private static func insertOrReuse(_ recording: StoredAlbum.Recording, in database: Database) throws {
         let sql = "SELECT title, duration_seconds FROM recording WHERE id = ?"
         if let row = try Row.fetchOne(database, sql: sql, arguments: [recording.id]) {
             let credits = try CreditOwner.recording.fetch(for: recording.id, in: database)
-            let existing = try StoredAlbum.Recording(id: recording.id, row: row, credits: credits)
-            guard existing == recording else { throw StoreError.conflictingRecording }
+            // A previously loaded recording may have a stale display title.
+            guard try row.decode(String.self, forColumn: "title") == recording.originalTitle,
+                  try row.decode(Int?.self, forColumn: "duration_seconds") == recording.durationSeconds,
+                  credits == recording.credits else { throw StoreError.conflictingRecording }
             return
         }
         try database.execute(
             sql: "INSERT INTO recording (id, title, duration_seconds) VALUES (?, ?, ?)",
-            arguments: [recording.id, recording.title, recording.durationSeconds]
+            arguments: [recording.id, recording.originalTitle, recording.durationSeconds]
         )
         try CreditOwner.recording.insert(recording.credits, for: recording.id, in: database)
     }
@@ -170,7 +176,7 @@ struct AlbumStore: Sendable {
         }
 
         let rows = try Row.fetchAll(database, sql: """
-        SELECT disc, position, recording_id, recording.title, duration_seconds FROM track
+        SELECT disc, position, recording_id, recording.title, recording.local_title, duration_seconds FROM track
         LEFT JOIN recording ON recording.id = recording_id
         WHERE edition_id = ? ORDER BY disc, position
         """, arguments: [editionID])
@@ -223,7 +229,8 @@ private extension StoredAlbum.Recording {
     init(id: UUID, row: Row, credits: [StoredAlbum.Artist]) throws {
         try self.init(
             id: id, title: row.decode(forColumn: "title"),
-            durationSeconds: row.decode(forColumn: "duration_seconds"), credits: credits
+            durationSeconds: row.decode(forColumn: "duration_seconds"), credits: credits,
+            localTitle: row.decode(forColumn: "local_title")
         )
     }
 }

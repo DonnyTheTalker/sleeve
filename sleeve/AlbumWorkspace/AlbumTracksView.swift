@@ -121,6 +121,7 @@ private struct AlbumTrackRow: View {
     let choose: (Score?) -> Void
 
     @Environment(\.pixelLength) private var pixelLength
+    @Environment(\.titleActions) private var titles
     @State private var showsPicker = false
     @State private var restoreFocus = false
     @FocusState private var isFocused: Bool
@@ -186,6 +187,12 @@ private struct AlbumTrackRow: View {
         .accessibilityActions {
             if let moveUp { Button("Move up") { move(moveUp) } }
             if let moveDown { Button("Move down") { move(moveDown) } }
+        }
+        .contextMenu {
+            if let titles {
+                Button("Edit Track Title…", systemImage: "pencil") { titles.open(track: track) }
+                    .disabled(showsPicker || drag.isTracking || model.isBusy || !titles.startup.canChangeLibrary)
+            }
         }
         .popover(isPresented: $showsPicker) {
             TrackScorePicker(scores: scores, currentScore: score) { selection in
