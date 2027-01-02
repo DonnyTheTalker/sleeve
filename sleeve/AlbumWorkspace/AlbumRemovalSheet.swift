@@ -6,22 +6,27 @@ struct AlbumRemovalSheet: View {
     let confirm: () -> Void
     @FocusState private var cancelFocused: Bool
 
+    private var contentHeight: CGFloat { request.artistRemoval == nil ? 304 : 352 }
+
     var body: some View {
         VStack(spacing: 0) {
             heading
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: request.artistRemoval == nil ? 16 : 10) {
                     if let error = request.error {
                         Text(error)
                             .foregroundStyle(.orange)
                             .accessibilityIdentifier("removal.error")
                     } else if let summary = request.summary {
-                        albumDetails(summary)
+                        selectionDetails(summary)
                         Divider()
                         impact(summary)
+                        if !summary.removedAlbums.isEmpty {
+                            removedAlbums(summary.removedAlbums)
+                        }
                     } else {
-                        ProgressView("Checking album")
+                        ProgressView("Checking selection")
                             .frame(maxWidth: .infinity, minHeight: 240)
                     }
                 }
@@ -31,7 +36,7 @@ struct AlbumRemovalSheet: View {
                 .padding(.top, 20)
                 .padding(.bottom, 12)
             }
-            .frame(minHeight: 205, idealHeight: 304, maxHeight: 304)
+            .frame(minHeight: 205, idealHeight: contentHeight, maxHeight: contentHeight)
             if request.summary != nil {
                 Text("This can\u{2019}t be undone.")
                     .font(.system(size: 14, weight: .semibold))
@@ -59,7 +64,7 @@ struct AlbumRemovalSheet: View {
             Image(systemName: "square.stack.3d.up").font(.system(size: 17)).accessibilityHidden(true)
             Text("sleeve").font(.system(size: 20, weight: .bold))
             Divider().frame(height: 18)
-            Text("Remove album?")
+            Text(request.heading)
                 .font(.system(size: 16, weight: .bold))
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("removal.heading")
@@ -69,13 +74,25 @@ struct AlbumRemovalSheet: View {
         .background(.white.opacity(0.04))
     }
 
-    private func albumDetails(_ summary: AlbumRemoval.Summary) -> some View {
+    private func selectionDetails(_ summary: AlbumRemoval.Summary) -> some View {
         HStack(spacing: 16) {
-            ArtworkDisplay(
-                owner: .cover(edition: request.album.edition.id, album: request.album.id),
-                name: summary.title, longestEdge: 128
-            ) { artwork in
-                AlbumCover(image: artwork?.image)
+            Group {
+                if let target = request.artistRemoval {
+                    ArtworkDisplay(
+                        owner: .portrait(artist: target.artistID, album: target.album?.id),
+                        name: summary.title, longestEdge: 128
+                    ) { artwork in
+                        ArtistPortrait(name: summary.title, image: artwork?.image, ratio: 1)
+                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                    }
+                } else if let album = request.album {
+                    ArtworkDisplay(
+                        owner: .cover(edition: album.edition.id, album: album.id),
+                        name: summary.title, longestEdge: 128
+                    ) { artwork in
+                        AlbumCover(image: artwork?.image)
+                    }
+                }
             }
             .frame(width: 64, height: 64)
             .accessibilityHidden(true)
@@ -117,6 +134,25 @@ struct AlbumRemovalSheet: View {
                     if summary.hasSharedSongs { Text("and any saved scores") }
                 }
                 Text(summary.joint).foregroundStyle(.secondary).accessibilityIdentifier("removal.joint")
+                if let retained = summary.retained {
+                    Text(retained).foregroundStyle(.secondary).accessibilityIdentifier("removal.retained")
+                }
+            }
+        }
+    }
+
+    private func removedAlbums(_ titles: [String]) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Image(systemName: "music.note.list").foregroundStyle(.secondary).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Albums to remove")
+                    .font(.system(size: 15, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(titles.indices, id: \.self) { index in
+                    Text(verbatim: titles[index])
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("removal.album.\(index + 1)")
+                }
             }
         }
     }
@@ -142,7 +178,7 @@ struct AlbumRemovalSheet: View {
                 }
                 .disabled(startup.isSaving)
                 .accessibilityIdentifier("removal.cancel")
-            Button("Remove Album", role: .destructive, action: confirm)
+            Button(request.confirmTitle, role: .destructive, action: confirm)
                 .onKeyPress(.return) {
                     cancel()
                     return .handled

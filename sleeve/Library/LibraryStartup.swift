@@ -370,7 +370,7 @@ extension LibraryStartup {
 
     func updateSelection(_ id: UUID?, artist: UUID?, in library: LibraryPackage.Descriptor) {
         artwork?.resetPage()
-        albumPage.resetPage(keepingRatings: selectedAlbumID == id)
+        albumPage.resetPage(keepingRatings: selectedAlbumID == id && removal == nil)
         selectedAlbumID = id
         selectedArtistID = id == nil ? nil : artist
         if isSaving, let id, !pendingFinderURLs.isEmpty {

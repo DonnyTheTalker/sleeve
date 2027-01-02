@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var artistRemovals: [UUID: ArtistRemoval] = [:]
+}
+
 private extension ArtworkStore.Owner {
     var isPortrait: Bool {
         if case .portrait = self { true } else { false }
@@ -13,6 +17,15 @@ struct ArtworkMenu: View {
     var hasSelection = true
     let edit: () -> Void
     @Environment(\.titleActions) private var titles
+
+    @Environment(\.artworkLibrary) private var library
+    @Environment(\.artistRemovals) private var removals
+
+    private var artistRemoval: ArtistRemoval? {
+        guard library != nil, case let .portrait(artist, album) = owner,
+              let action = removals[artist], action.album?.id == album else { return nil }
+        return action
+    }
 
     var menuLabel: String {
         guard owner.isPortrait else { return "Album actions" }
@@ -29,9 +42,9 @@ struct ArtworkMenu: View {
         if let retry {
             ArtworkReadWarning(title: failureTitle, retry: retry)
         }
-        if retry == nil || rename != nil {
+        if retry == nil || rename != nil || artistRemoval != nil {
             menu(rename: rename)
-                .disabled(!hasSelection && rename == nil)
+                .disabled(!hasSelection && rename == nil && artistRemoval == nil)
         }
     }
 
@@ -58,6 +71,11 @@ struct ArtworkMenu: View {
                 Divider()
                 Button("Remove Album…", systemImage: "trash", role: .destructive) {
                     titles.startup.beginRemoval(of: titles.album, page: titles.page)
+                }
+            } else if let artistRemoval, let library {
+                Divider()
+                Button(artistRemoval.menuTitle, systemImage: "trash", role: .destructive) {
+                    library.startup.beginRemoval(of: artistRemoval)
                 }
             }
         } label: {
