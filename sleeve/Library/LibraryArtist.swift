@@ -22,7 +22,7 @@ struct LibraryArtist: Identifiable, Equatable, Sendable {
         }
 
         return groups.map { id, group in
-            let albums = group.albums.values.sorted(by: releaseOrder)
+            let albums = group.albums.values.sorted { release($0) < release($1) }
             let artist = LibraryArtist(id: id, name: group.name, albums: albums)
             return (key: sortName(group.name), artist: artist)
         }.sorted { lhs, rhs in
@@ -44,10 +44,29 @@ struct LibraryArtist: Identifiable, Equatable, Sendable {
         return String(parts[1])
     }
 
-    private static func releaseOrder(_ lhs: AlbumStore.Summary, _ rhs: AlbumStore.Summary) -> Bool {
-        if lhs.year != rhs.year { return (lhs.year ?? .max) < (rhs.year ?? .max) }
-        let order = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
-        if order != .orderedSame { return order == .orderedAscending }
-        return lhs.id.uuidString < rhs.id.uuidString
+    static func neighbor(
+        afterRemoving album: StoredAlbum, for artist: UUID, in summaries: [AlbumStore.Summary]
+    ) -> UUID? {
+        let remaining = summaries.filter { $0.id != album.id && $0.credits.contains { $0.id == artist } }
+            .map(release).sorted()
+        let removed = Release(year: album.year, title: album.title, id: album.id)
+        return remaining.first { removed < $0 }?.id ?? remaining.last?.id
+    }
+
+    private static func release(_ album: AlbumStore.Summary) -> Release {
+        Release(year: album.year, title: album.title, id: album.id)
+    }
+
+    private struct Release: Comparable {
+        let year: Int?
+        let title: String
+        let id: UUID
+
+        static func < (lhs: Self, rhs: Self) -> Bool {
+            if lhs.year != rhs.year { return (lhs.year ?? .max) < (rhs.year ?? .max) }
+            let order = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
+            if order != .orderedSame { return order == .orderedAscending }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }
     }
 }

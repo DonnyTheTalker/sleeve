@@ -42,6 +42,13 @@ struct LibraryWorkspace: View {
         })
     }
 
+    private var removal: Binding<AlbumRemoval?> {
+        let current = startup.removal
+        return Binding(get: { startup.removal }, set: { value in
+            if value == nil, let current { startup.endRemoval(current) }
+        })
+    }
+
     var body: some View {
         ZStack {
             switch page {
@@ -63,6 +70,7 @@ struct LibraryWorkspace: View {
                 }
             case let .album(model, pageID):
                 AlbumWorkspaceView(model: model, cover: { _ in nil }, portrait: nil, artistID: startup.selectedArtistID)
+                    .id(pageID)
                     .environment(\.titleActions, TitleActions(startup: startup, page: pageID, album: model.album))
                     .toolbar {
                         ToolbarItem(placement: .navigation) {
@@ -87,6 +95,11 @@ struct LibraryWorkspace: View {
         .onChange(of: startup.pageID) { page = .loading }
         .onChange(of: startup.needsArtistReload) {
             if startup.needsArtistReload { page = .loading }
+        }
+        .sheet(item: removal) { request in
+            AlbumRemovalSheet(request: request, startup: startup) {
+                startup.submitRemoval(request)
+            }
         }
         .sheet(item: titleEditor) { edit in
             TitleEditor(edit: edit, startup: startup)

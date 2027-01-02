@@ -54,6 +54,12 @@ struct ArtworkMenu: View {
             Button(actionTitle, systemImage: "photo", action: edit)
                 .accessibilityLabel(actionTitle)
                 .disabled(!hasSelection)
+            if rename != nil, let titles {
+                Divider()
+                Button("Remove Album…", systemImage: "trash", role: .destructive) {
+                    titles.startup.beginRemoval(of: titles.album, page: titles.page)
+                }
+            }
         } label: {
             Image(systemName: "ellipsis").frame(width: 28, height: 28)
         }
