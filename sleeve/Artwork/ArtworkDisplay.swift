@@ -108,8 +108,10 @@ struct DisplayedArtwork {
     var menu: some View { menu(forJointAlbum: false) }
 
     func menu(forJointAlbum joint: Bool) -> some View {
-        ArtworkMenu(owner: owner, jointArtist: joint ? name : nil, retry: retry) { _ = open() }
-            .disabled((snapshot == nil && retry == nil) || !startup.canChangeLibrary)
+        ArtworkMenu(
+            owner: owner, jointArtist: joint ? name : nil, retry: retry, hasSelection: snapshot != nil
+        ) { _ = open() }
+            .disabled(!startup.canChangeLibrary)
     }
 
     func portrait(ratio: CGFloat) -> some View {

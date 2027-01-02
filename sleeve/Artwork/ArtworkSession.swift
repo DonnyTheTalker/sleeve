@@ -158,4 +158,15 @@ extension LibraryStartup {
         guard case .ready = phase, canChangeLibrary else { return nil }
         return artwork?.begin(snapshot, name: name)
     }
+
+    func endArtworkEdit(_ edit: ArtworkEdit) {
+        guard artworkEdit?.id == edit.id, !isSaving else { return }
+        artwork?.dismiss()
+        processFinderRequests()
+    }
+
+    func submitArtwork(_ change: ArtworkChange, from edit: ArtworkEdit) -> Task<Bool, Never>? {
+        guard case .ready = phase, isIdle, let artwork, artwork.admit(edit) else { return nil }
+        return saveEditorChange { _ in await artwork.save(change, from: edit) }
+    }
 }

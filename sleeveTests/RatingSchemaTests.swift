@@ -24,7 +24,7 @@ final class RatingSchemaTests {
         let unrated = StoredAlbum.Recording(id: UUID(), title: "Break", durationSeconds: nil, credits: [])
         try await queue.write { [repeated, middle] database in
             for recording in [repeated, middle] {
-                try database.execute(sql: "INSERT INTO recording VALUES (?, ?, NULL)",
+                try database.execute(sql: "INSERT INTO recording (id, title) VALUES (?, ?)",
                                      arguments: [recording.id, recording.title])
                 try database.execute(sql: "INSERT INTO recording_grade VALUES (?, 'A')", arguments: [recording.id])
             }
