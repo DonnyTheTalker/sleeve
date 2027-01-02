@@ -4,15 +4,8 @@ import Observation
 @MainActor
 @Observable
 final class LibraryStartup {
-    enum Phase: Equatable {
-        case choosing
-        case busy
-        case ready(LibraryPackage.Descriptor)
-        case locate
-        case failed(String)
-    }
-
     private(set) var phase: Phase = .busy
+    var artistFilter = ""
     private(set) var selectedAlbumID: UUID?
     private(set) var selectedArtistID: UUID?
     let albumPage = AlbumPage()
@@ -40,7 +33,6 @@ final class LibraryStartup {
     var needsArtistReload: Bool { manualEntry == nil && unconfirmedAlbumID != nil }
     var isTerminating: Bool { terminationReply != nil }
     var isIdle: Bool { !isSaving && saveFailure == nil && !isTerminating }
-    var canChangeLibrary: Bool { isIdle && manualEntry == nil && artworkEdit == nil && !albumPage.isEditing }
 
     init() {
         #if DEBUG
@@ -225,6 +217,13 @@ extension LibraryStartup {
         phase = .choosing
     }
 
+    func revealLibrary(_ library: LibraryPackage.Descriptor, using reveal: (URL) -> Void) async {
+        guard phase == .ready(library), canChangeLibrary, let session,
+              let opened = try? await session.value, await opened.hasCurrentPackage(),
+              self.session == session, phase == .ready(library), canChangeLibrary else { return }
+        reveal(library.url)
+    }
+
     func cancelChoice() {
         guard phase == .choosing, let previousLibrary else { return }
         self.previousLibrary = nil
@@ -276,6 +275,7 @@ extension LibraryStartup {
             }
             previousLibrary = nil
             expectedID = nil
+            artistFilter = ""
             finish(.ready(opened))
         } catch is CancellationError where selection != .finder {
             finish(previous)

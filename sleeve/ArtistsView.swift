@@ -1,6 +1,17 @@
 import SwiftUI
 
 @MainActor
+struct LibraryActions {
+    let create: () -> Void
+    let open: () -> Void
+    let reveal: () -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var libraryActions: LibraryActions?
+}
+
+@MainActor
 struct ArtistsView: View {
     struct Selection {
         let albumID: UUID
@@ -11,6 +22,7 @@ struct ArtistsView: View {
     private let filter: Binding<String>?
     private let addAlbum: (() -> Void)?
     private let openAlbum: (Selection) -> Void
+    @Environment(\.libraryActions) private var libraryActions
     @State private var localFilter = ""
 
     init() {
@@ -37,18 +49,21 @@ struct ArtistsView: View {
             HStack(spacing: 0) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
-                        HStack(spacing: 9) {
-                            Image(systemName: "square.stack.3d.up")
-                                .font(.system(size: 17))
-                                .accessibilityHidden(true)
-                            Text("sleeve")
-                                .font(.system(size: 20, weight: .bold))
-                        }
+                        libraryMenu(compact: false)
                         Divider().frame(height: 18)
                         heading(matches.count)
                     }
                     .fixedSize()
-                    heading(matches.count)
+                    HStack(spacing: 8) {
+                        libraryMenu(compact: true)
+                        heading(matches.count)
+                    }
+                    .fixedSize()
+                    HStack(spacing: 8) {
+                        libraryMenu(compact: true)
+                        artistCount(matches.count)
+                    }
+                    .fixedSize()
                 }
                 .layoutPriority(1)
                 Spacer(minLength: 10)
@@ -94,17 +109,47 @@ struct ArtistsView: View {
         .background(Color(white: 0.045))
     }
 
+    private func libraryMenu(compact: Bool) -> some View {
+        Menu {
+            Button("New Library…", systemImage: "plus") { libraryActions?.create() }
+            Button("Open Library…", systemImage: "folder") { libraryActions?.open() }
+            Divider()
+            Button("Show in Finder", systemImage: "magnifyingglass") { libraryActions?.reveal() }
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: "square.stack.3d.up")
+                    .font(.system(size: 17))
+                if !compact {
+                    Text("sleeve")
+                        .font(.system(size: 20, weight: .bold))
+                }
+            }
+            .frame(minHeight: 28)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.visible)
+        .fixedSize()
+        .disabled(libraryActions == nil)
+        .help("Library")
+        .accessibilityLabel("Library")
+        .accessibilityIdentifier("library.actions")
+    }
+
     private func heading(_ count: Int) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
             Text("Artists")
                 .font(.system(size: 16, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
-            Text(String(count))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .accessibilityLabel(count == 1 ? "1 artist" : "\(count) artists")
+            artistCount(count)
         }
         .fixedSize()
+    }
+
+    private func artistCount(_ count: Int) -> some View {
+        Text(String(count))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(count == 1 ? "1 artist" : "\(count) artists")
     }
 
     private var recordSleeve: some View {
