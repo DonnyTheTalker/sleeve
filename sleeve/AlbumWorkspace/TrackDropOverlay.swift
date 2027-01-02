@@ -1,18 +1,5 @@
 import SwiftUI
 
-enum TrackBand {
-    static func color(_ score: Score?) -> Color {
-        switch score {
-        case .tierS: Color(red: 0.82, green: 0.23, blue: 0.14)
-        case .tierA: Color(red: 0.74, green: 0.35, blue: 0.03)
-        case .tierB: Color(red: 0.13, green: 0.52, blue: 0.30)
-        case .tierC: Color(red: 0.13, green: 0.45, blue: 0.75)
-        case .tierD: Color(red: 0.34, green: 0.36, blue: 0.56)
-        case nil: Color(red: 0.42, green: 0.42, blue: 0.44)
-        }
-    }
-}
-
 struct TrackDropOverlay: View {
     let drag: TrackDrag
     let scores: [Score?]

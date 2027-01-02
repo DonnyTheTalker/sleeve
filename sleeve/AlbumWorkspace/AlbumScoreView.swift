@@ -31,25 +31,14 @@ struct ScoreChip: View {
     var body: some View {
         Text(score?.rawValue ?? "?")
             .font(.system(size: size == 23 ? 15 : 17, weight: .bold))
-            .foregroundStyle(active ? Color(white: 0.1) : .white.opacity(0.73))
+            .foregroundStyle(active ? Color.white : .white.opacity(0.73))
             .frame(width: width ?? size, height: size)
-            .background(active ? tint : .white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+            .background(active ? TrackBand.color(score) : .white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
             .overlay {
                 if !active {
                     RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(0.05))
                 }
             }
-    }
-
-    private var tint: Color {
-        switch score {
-        case .tierS: Color(red: 1.00, green: 0.61, blue: 0.61)
-        case .tierA: Color(red: 1.00, green: 0.76, blue: 0.51)
-        case .tierB: Color(red: 0.97, green: 0.85, blue: 0.50)
-        case .tierC: Color(red: 0.66, green: 0.86, blue: 0.68)
-        case .tierD: Color(red: 0.56, green: 0.79, blue: 0.94)
-        case nil: Color(red: 0.76, green: 0.76, blue: 0.79)
-        }
     }
 }
 
