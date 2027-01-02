@@ -6,13 +6,13 @@ struct LibraryWorkspace: View {
     let library: LibraryPackage.Descriptor
 
     private enum Page {
-        case loading
-        case artists([LibraryArtist])
-        case album(AlbumWorkspaceModel, UUID)
+        case loading(LibraryArtist?)
+        case artists([LibraryArtist], [UUID: ArtistRemoval])
+        case album(AlbumWorkspaceModel, UUID, [UUID: ArtistRemoval])
         case failed
     }
 
-    @State private var page: Page = .loading
+    @State private var page: Page = .loading(nil)
     @State private var artistFilter = ""
     #if DEBUG
         @State private var fixture: ArtworkFixture?
@@ -52,14 +52,14 @@ struct LibraryWorkspace: View {
     var body: some View {
         ZStack {
             switch page {
-            case .loading:
+            case let .loading(source):
                 if !startup.isIdle {
                     ProgressView("Saving changes")
                 } else {
                     ProgressView("Loading library")
-                        .task(id: startup.pageID) { await load() }
+                        .task(id: startup.pageID) { await load(from: source) }
                 }
-            case let .artists(artists):
+            case let .artists(artists, actions):
                 ArtistsView(
                     artists: artists, filter: $artistFilter,
                     addAlbum: { startup.beginManualEntry(in: library) },
@@ -68,9 +68,11 @@ struct LibraryWorkspace: View {
                 .manualAlbumSheet(for: startup.manualEntry) { entry in
                     ManualAlbumSheet(startup: startup, entry: entry)
                 }
-            case let .album(model, pageID):
+                .environment(\.artistRemovals, actions)
+            case let .album(model, pageID, actions):
                 AlbumWorkspaceView(model: model, cover: { _ in nil }, portrait: nil, artistID: startup.selectedArtistID)
                     .id(pageID)
+                    .environment(\.artistRemovals, actions)
                     .environment(\.titleActions, TitleActions(startup: startup, page: pageID, album: model.album))
                     .toolbar {
                         ToolbarItem(placement: .navigation) {
@@ -88,13 +90,19 @@ struct LibraryWorkspace: View {
                     if startup.selectedAlbumID != nil {
                         Button("Artists") { select(nil) }
                     }
-                    Button("Try Again") { page = .loading }
+                    Button("Try Again") { page = .loading(nil) }
                 }
             }
         }
-        .onChange(of: startup.pageID) { page = .loading }
+        .onChange(of: startup.pageID) {
+            if case let .artists(artists, _) = page, let id = startup.selectedArtistID {
+                page = .loading(artists.first { $0.id == id })
+            } else {
+                page = .loading(nil)
+            }
+        }
         .onChange(of: startup.needsArtistReload) {
-            if startup.needsArtistReload { page = .loading }
+            if startup.needsArtistReload { page = .loading(nil) }
         }
         .sheet(item: removal) { request in
             AlbumRemovalSheet(request: request, startup: startup) {
@@ -121,7 +129,7 @@ struct LibraryWorkspace: View {
         startup.selectAlbum(id, in: library)
     }
 
-    private func load() async {
+    private func load(from source: LibraryArtist?) async {
         let id = startup.selectedAlbumID
         let pageID = startup.pageID
         do {
@@ -132,9 +140,15 @@ struct LibraryWorkspace: View {
                 let saves = startup.ratingSaves(for: id, in: library)
                 let model = AlbumWorkspaceModel(albums: [album], ratings: RatingStore(writer: albums.writer),
                                                 saves: saves)
-                next = .album(model, pageID)
+                var actions: [UUID: ArtistRemoval] = [:]
+                if let artist = startup.selectedArtistID {
+                    actions[artist] = try? await ArtistRemoval.forAlbum(
+                        album, artist: artist, page: pageID, store: albums, source: source
+                    )
+                }
+                next = .album(model, pageID, actions)
             } else {
-                next = try await .artists(startup.artists(in: library))
+                next = try await Self.artistPage(startup.artists(in: library), page: pageID)
             }
             guard !Task.isCancelled, startup.phase == .ready(library), startup.pageID == pageID else { return }
             page = next
@@ -142,6 +156,14 @@ struct LibraryWorkspace: View {
             guard !Task.isCancelled, startup.phase == .ready(library), startup.pageID == pageID else { return }
             page = .failed
         }
+    }
+
+    private nonisolated static func artistPage(_ artists: [LibraryArtist], page: UUID) async -> Page {
+        var actions: [UUID: ArtistRemoval] = [:]
+        for artist in artists {
+            actions[artist.id] = ArtistRemoval(artist: artist, page: page)
+        }
+        return .artists(artists, actions)
     }
 }
 

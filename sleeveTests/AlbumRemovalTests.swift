@@ -299,7 +299,7 @@ extension AlbumRemovalTests {
         try await ratings.setOrder(order, for: .tierS, albumID: kept.id)
     }
 
-    private func images() throws -> [URL: Data] {
+    func images() throws -> [URL: Data] {
         var result: [URL: Data] = [:]
         for folder in ["Covers", "Portraits"] {
             let url = package.appending(component: folder)

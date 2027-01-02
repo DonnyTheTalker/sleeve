@@ -47,8 +47,8 @@
 
         private typealias Song = (id: UUID, title: String)
 
-        private func paperCoastSongs() -> (soundLines: [Song], across: [Song]) {
-            guard ProcessInfo.processInfo.environment["SLEEVE_UI_TEST_SHARED_RECORDING"] == "1" else {
+        private func paperCoastSongs(sharing: Bool) -> (soundLines: [Song], across: [Song]) {
+            guard sharing else {
                 return ([(UUID(), "Blue Hour"), (UUID(), "High Water"), (UUID(), "Low Tide")],
                         [(UUID(), "Shallows"), (UUID(), "First Light")])
             }
@@ -60,7 +60,8 @@
         }
 
         private func album(
-            _ artist: StoredAlbum.Artist, id: UUID, title: String, year: Int?, songs: [Song]
+            _ artist: StoredAlbum.Artist, id: UUID, title: String, year: Int?, songs: [Song],
+            partner: StoredAlbum.Artist? = nil
         ) -> StoredAlbum {
             let credits = [artist]
             let tracks = songs.enumerated().map { index, song in
@@ -69,7 +70,9 @@
                 )
                 return StoredAlbum.Track(disc: 1, position: index + 1, recording: recording)
             }
-            return StoredAlbum(id: id, title: title, year: year, credits: credits,
+            // An album partner must not change the credits on an existing recording.
+            let albumCredits = partner.map { [$0, artist] } ?? credits
+            return StoredAlbum(id: id, title: title, year: year, credits: albumCredits,
                                edition: .init(id: UUID(), title: nil, tracks: tracks))
         }
 
@@ -83,14 +86,18 @@
 
             // Stable IDs let the UI tests check release order independently of row indices.
             let coast = StoredAlbum.Artist(id: UUID(), name: "Paper Coast")
-            let songs = paperCoastSongs()
+            let environment = ProcessInfo.processInfo.environment
+            let sharing = environment["SLEEVE_UI_TEST_SHARED_RECORDING"] == "1"
+            let joint = sharing && environment["SLEEVE_UI_TEST_JOINT_ALBUM"] == "1"
+            let songs = paperCoastSongs(sharing: sharing)
             let soundLines = album(
                 coast, id: UUID(uuidString: "D5A3FF38-4058-4A66-B56F-20346ABFA07E")!,
                 title: "Sound Lines", year: 2016, songs: songs.soundLines
             )
             let across = album(
                 coast, id: UUID(uuidString: "04A7ED3A-0C09-45D6-A529-75BA4444D290")!,
-                title: "Across the Water Beyond the Last Lighthouse", year: 2020, songs: songs.across
+                title: "Across the Water Beyond the Last Lighthouse", year: 2020, songs: songs.across,
+                partner: joint ? .init(id: UUID(), name: "East Bay") : nil
             )
             let writer = try await bookmarks.writer(for: library)
             do {
